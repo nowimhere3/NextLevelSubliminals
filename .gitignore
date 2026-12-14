@@ -1,0 +1,62 @@
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+client_secret*.json
+service-account*.json
+secrets.*
+
+# Local dependencies and caches
+node_modules/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# Generated and source audio
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.opus
+*.m4a
+*.aac
+*.aiff
+output/
+renders/
+
+# Large binary assets and models
+models/
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.zip
+*.7z
+*.tar
+*.gz
+*.mp4
+*.mov
+*.exe
+*.dll
+
+# OS, editor and local tool settings
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+.claude/settings.local.json
