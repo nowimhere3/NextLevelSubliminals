@@ -8,6 +8,7 @@ from .audio import amplitude, rms
 from .blocks import BLOCK, FRAME_BYTES, channel_scale, chunks, energy, read, width
 from .job import ROOT, local_path, read_json
 from .media import file_hash
+from .progress import report
 from .pitch import RATE, TAU, ease, keys, number, pan
 
 NOISE = ("white", "pink", "brown")
@@ -152,6 +153,7 @@ def nature_bus(media, job):
     regions = []
     events = []
     for i, layer in enumerate(layers):
+        report("Preparing field recordings", i, len(layers))
         if layer["asset"] == "droplets":
             events.append((job.config["seed"]+i, layer))
         else:
@@ -160,6 +162,7 @@ def nature_bus(media, job):
     total = np.zeros(2)
     with path.open("xb") as stream:
         for first in range(0, frames, BLOCK):
+            report("Mixing the soundscape", first, frames)
             count = min(BLOCK, frames-first)
             out = np.zeros((count, 2), "f")
             for region in regions:

@@ -4,6 +4,7 @@ import numpy as np
 
 from .music import Room, play
 from .pitch import RATE
+from .progress import report
 
 BLOCK = 262144
 FRAME_BYTES = 8
@@ -22,6 +23,7 @@ def chunks(path):
         raise ValueError("Invalid float spool")
     with path.open("rb") as stream:
         while count:
+            report()
             size = min(count, BLOCK)
             yield read(stream, size)
             count -= size
@@ -55,6 +57,7 @@ def music_bus(stage, job):
     dry_power = wet_power = 0.
     with dry_path.open("xb") as dry_file, wet_path.open("xb") as wet_file:
         for group in zip(*players, strict=True):
+            report("Playing the score", dry_file.tell()//FRAME_BYTES, duration*RATE)
             dry = sum(group)
             wet = hall.process(dry)
             dry_power += energy(dry).sum()
@@ -64,6 +67,7 @@ def music_bus(stage, job):
     if min(dry_power, wet_power) <= 0:
         raise ValueError("Music has no energy")
     send = room["wet"]*np.sqrt(dry_power/wet_power)
+    report("Blending room reflections")
     total = np.zeros(2)
     path = stage/"music.f32"
     with path.open("xb") as stream:

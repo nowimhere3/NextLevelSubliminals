@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NextLevel Studio</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/studio.js"></script>
+</head>
+<body>
+<header>
+<div class="top">
+<div class="brand"><svg viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M22 38C8 35 4 28 3 14Q22 16 22 38Q22 16 41 14C40 28 36 35 22 38ZM22 38Q4 22 22 4Q40 22 22 38Z"/><path d="M2 26Q21 25 22 38Q23 25 42 26Q35 39 22 38Q9 39 2 26Z"/></svg> NextLevel<span>Studio</span></div>
+<nav><button data-page="studio" class="on"><i data-icon="tune"></i>Studio</button><button data-page="presets"><i data-icon="grid"></i>Presets</button><button data-page="library"><i data-icon="library"></i>Library</button></nav>
+<div class="engine"><span id="connection">Connecting</span><button id="help" title="Studio guide" aria-label="Studio guide"><i data-icon="help"></i></button></div>
+</div></header>
+<main>
+<section id="studio">
+<div class="desk">
+<div class="hero">
+<canvas id="scene"></canvas>
+<div class="story">
+<div id="chakraName"></div>
+<h1 id="title">River Glass</h1>
+<p id="description"></p>
+<div class="actions">
+<div class="previewGroup"><button id="preview"><i data-icon="spark"></i>Preview <span id="seconds">15s</span></button><label class="arrow"><i data-icon="down"></i><select id="length" aria-label="Preview length"><option value="10">10 seconds</option><option value="15" selected>15 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option></select></label></div>
+<button id="save" class="ghost"><i data-icon="bookmark"></i>Save preset</button>
+<span id="edited" hidden>Preview to hear changes</span>
+</div>
+</div>
+</div>
+<div id="chakras" aria-label="Chakra selection"></div>
+<section class="panel design">
+<div class="tabs"><button data-tab="music" class="on"><i data-icon="music"></i>Music</button><button data-tab="nature"><i data-icon="leaf"></i>Nature</button><button data-tab="frequency"><i data-icon="wave"></i>Frequencies</button><button data-tab="speech"><i data-icon="mic"></i>Affirmations</button></div>
+<div id="controls"></div>
+</section>
+</div>
+<aside>
+<section class="panel mixer">
+<div class="sectionTitle"><h2><i data-icon="mix"></i>Layer mixer</h2><button id="reset" title="Reset all mixer levels, mute and solo"><i data-icon="reset"></i>Reset</button></div>
+<div id="buses"></div>
+</section>
+<section class="panel export">
+<div class="sectionTitle"><h2><i data-icon="export"></i>Output</h2><label class="check"><input id="stems" type="checkbox"> Include stems</label></div>
+<div class="exportFields"><label>Duration <select id="duration"><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="600">10 minutes</option><option value="900">15 minutes</option><option value="1800">30 minutes</option><option value="custom">Custom…</option></select></label><label>Format<select id="format"><option value="wav">WAV · 24-bit</option><option value="flac">FLAC · 24-bit</option></select></label></div>
+<label id="customTime" hidden>Custom duration in seconds · 2–1800<input type="number" id="durationS" min="2" max="1800"></label>
+<button id="render" class="primary"><i data-icon="render"></i>Render audio</button>
+</section>
+</aside>
+</section>
+<section id="browser" hidden></section>
+</main>
+<div class="player">
+<div id="status" role="status" hidden></div>
+<div class="transport">
+<div class="track"><canvas id="cover"></canvas><div><strong id="trackName">No audio loaded</strong><label id="stemWrap"><select id="track" aria-label="Audition master or stem"></select></label></div></div>
+<div class="buttons"><button id="back" aria-label="Go to beginning" title="Restart"><i data-icon="back"></i></button><button id="play" aria-label="Play"></button><button id="forward" title="Skip 10 seconds" aria-label="Skip 10 seconds"><i data-icon="skip"></i></button></div>
+<div class="timeline"><time id="pos">0:00</time><div id="waveWrap"><canvas id="wave"></canvas><input type="range" id="seek" aria-label="Seek" step="0.01" min="0" max="1" value="0"></div><time id="end">0:00</time></div>
+<div class="output"><button id="volumeBtn" aria-label="Mute playback"><i data-icon="volume"></i></button><input type="range" min="0" max="100" value="35" aria-label="Playback volume" id="volume"><button id="folder" aria-label="Open output folder" title="Open output folder"><i data-icon="folder"></i></button></div>
+</div></div>
+<audio id="audio" preload="metadata"></audio>
+<dialog id="modal"><form method="dialog"><button aria-label="Close" class="close"><i data-icon="x"></i></button></form><div id="dialogContent"></div></dialog>
+<div id="notice" hidden role="alert"></div>
+</body></html>

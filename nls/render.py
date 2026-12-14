@@ -14,6 +14,7 @@ from .audio import amplitude, check_master, check_mix, layers
 from .job import PILOT as P
 from .job import digest
 from .media import Media, file_hash
+from .progress import report
 
 
 def write_json(folder, name, obj):
@@ -114,6 +115,7 @@ def render(job):
     stage = Path(tempfile.mkdtemp(prefix=".pending-", dir=parent))
     try:
         qa = producer(job, stage)
+        report("Finalizing")
         # Windows rename fails if a concurrent job has already claimed this name.
         os.rename(stage, destination)
         return qa

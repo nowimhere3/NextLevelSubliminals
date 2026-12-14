@@ -16,6 +16,7 @@ from .media import Media, file_hash, raw_input
 from .nature import nature_bus
 from .pitch import Frequency, RATE, ease
 from .render import write_json
+from .progress import report as checkpoint
 
 
 def meter(media, path, scale=None):
@@ -52,6 +53,7 @@ def background(media, job, qa):
         buses["music"] = music_bus(media.folder, job)
     if config["nature"]:
         buses["nature"], qa["loops"] = nature_bus(media, job)
+    checkpoint("Matching layer levels")
     scales = bus_scales(media, config, buses)
     frequencies = [Frequency(spec, duration) for spec in config["frequencies"]]
     qa["bus_scales"] = {k: v.tolist() for k, v in scales.items()}
@@ -66,6 +68,7 @@ def background(media, job, qa):
                 file = media.folder/(name+"-stem.f32")
                 stems[name] = stack.enter_context(file.open("xb"))
         for start in range(0, frames, BLOCK):
+            checkpoint("Mixing the background", start, frames)
             count = min(BLOCK, frames-start)
             t = np.arange(start, start+count)/RATE
             fade = ease(t/min(3.2, duration/3))*ease((duration-t)/min(5.1, duration/3))
@@ -89,12 +92,14 @@ def background(media, job, qa):
 
 
 def encode(media, path, output, gain, frames):
+    checkpoint("Encoding " + output.stem)
     if output.suffix == ".flac":
         codec = ["-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24"]
     else:
         codec = ["-c:a", "pcm_s24le", "-rf64", "auto"]
     media.ff(*raw_input(2, path.name), "-af", f"volume={gain:.14f}:precision=double",
              *codec, output.name)
+    checkpoint("Checking " + output.stem)
     media.ff("-protocol_whitelist", "file", "-i", output.name,
              "-f", "f32le", "decoded.f32")
     decoded = media.folder/"decoded.f32"
@@ -141,9 +146,11 @@ def produce_scene(job, stage):
     qa = {"listening_review": "pending"}
     frames = config["duration_s"]*RATE
     bed, stems = background(media, job, qa)
+    checkpoint("Measuring loudness and peak")
     reference = meter(media, bed)
     mix = bed
     if job.lines:
+        checkpoint("Calibrating speech")
         from .speech import place_speech
         mix, speech = place_speech(media, job, bed, qa)
         stems["speech"] = speech

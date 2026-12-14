@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from .job import PILOT as P
+from .progress import report
 
 TOOLS = {
     "ffmpeg": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
@@ -60,6 +61,7 @@ class Media:
             raise ValueError(f"Unavailable filters: {sorted(required - available)}")
 
     def ff(self, *args, data=None, log="error"):
+        report()
         return execute([self.paths["ffmpeg"], "-nostdin", "-hide_banner", "-v", log,
                         "-nostats", "-xerror", "-n", *args], self.folder, data, self.timeout)
 

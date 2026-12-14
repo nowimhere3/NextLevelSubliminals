@@ -1,6 +1,23 @@
 # NextLevelSubliminals
 
-An offline Windows renderer for native 48 kHz soundscapes and optional approved speech. Build 2 uses editable scores, modal instruments, a stereo room and locally cleared field recordings. The original Build 1 pilot is still available below. All output is for internal review.
+An offline Windows studio for native 48 kHz soundscapes and optional approved speech. All output is for internal review.
+
+## Build 3 · NextLevel Studio
+
+Double-click **[NextLevel Studio.cmd](<NextLevel Studio.cmd>)** in the project folder. It starts the local server and opens the default browser. For Sideline, start the server in Terminal from this Game and open [http://127.0.0.1:8848/](http://127.0.0.1:8848/) in Preview. If Preview cannot reach Windows loopback, use Chrome or Edge on this computer.
+
+```powershell
+python -B -m studio
+```
+
+Leave the server running while you work. Ctrl+C in its terminal stops it. Add `--open` to launch the browser or `--port 8850` to use a different free port. The studio uses the same Python, NumPy, verified FFmpeg binaries and approved local assets as Build 2. No Node server, cloud credentials or frontend build is needed.
+
+1. Choose a chakra. The player loads its available factory master. Edit **Music**, **Nature**, **Frequencies** or **Affirmations**. Use **M** to mute or **S** to isolate enabled layers.
+2. Select 10, 15, 30 or 60 seconds beside **Preview**. Preview renders the opening, capped at the output duration. The player stays on the previous recording until a new file is ready. Use the waveform to seek and the menu below the recording name to choose a stem.
+3. **Save preset** creates a new local copy. Reopen it in **Presets**. A saved preset binds any approved script. Edits invalidate text approval. Unapproved drafts are excluded and will be lost on refresh.
+4. Choose 2–1,800 seconds, 24-bit WAV or FLAC and optional background stems. Select **Render audio**. Find the recording in **Library**, inspect its recipe or open its folder. Previews also stay on disk. The folder button beside the speaker opens the currently loaded render.
+
+The [studio guide](STUDIO.md) covers audio controls, privacy and limitations. [Desktop screenshot](renders/Build3/Studio.png) · [Presets](renders/Build3/Presets.png) · [Library](renders/Build3/Library.png)
 
 ## Build 2 quick start
 
