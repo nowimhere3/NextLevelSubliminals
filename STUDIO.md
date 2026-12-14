@@ -19,6 +19,8 @@ Import UTF-8 text or enter one phrase per nonblank line. Review the text and con
 
 Affirmations loop by default. Speech starts at the chosen second and repeats the whole script for as many complete passes as fit before the closing fade. No phrase is cut and no partial pass is added, so a short quiet tail can remain. **Loop affirmations → Off** plays each line once.
 
+Voice and looping are on the Affirmations tab. The controls and readout below are under **Advanced Settings**, which starts collapsed. Schedule errors and a muted-speech warning stay visible either way.
+
 * **Gap between lines** (default 0.5 s, up to 60) and **gap between passes** (default 2 s, up to 600) set the silence between phrases.
 * **Playback order** follows the script. *Shuffled* reorders each pass and repeats identically for the same variation seed on the Nature tab.
 * The panel counts affirmations, repetitions, occurrences and the time between repetitions for the full recording, using the approved takes. Changing these settings never alters or re-approves the script.

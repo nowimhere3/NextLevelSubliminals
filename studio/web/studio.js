@@ -44,7 +44,7 @@ const fill=el=>el.style.setProperty('--v',((el.value-el.min)/(el.max-el.min)*100
 let catalog,keys,chakras,s,records=[],current,tab='music',page='studio',bins=[],pending=false
 let script='',files=[],voice='flite',preview=15,filter='all',noticeTimer,rendering,revision=0
 let loadedSettings=''
-let forecast={key:null},forecastTimer
+let forecast={key:null},forecastTimer,advanced=false
 const idx=key=>keys.indexOf(key)>=7?0:keys.indexOf(key)
 const chakra=()=>chakras[idx(s.base)]
 function message(text,bad=false){
@@ -191,15 +191,18 @@ function speech(){
   return `<div class="sectionTitle"><h2>Affirmation script</h2><span id="approval">${s.script?'Approved · internal':'Draft · speech off'}</span></div>
   <div class="row"><label class="ghost file">Import UTF-8 text<input id="import" type="file" accept=".txt,text/plain" hidden></label></div>
   <textarea id="script" spellcheck="false" aria-label="Exact script" placeholder="Enter one approved line per phrase."></textarea>
-  <div class="fields gap"><label>Voice<select id="voice"><option value="flite">Offline Flite · SLT</option><option value="recording" ${voice==='recording'?'selected':''}>Recorded speech</option></select></label>
-  ${num('Speech starts · seconds','speechStart',0,1800)}${select('Playback order','order',{sequential:'Script order',shuffled:'Shuffled · repeatable'})}
-  <div><div class="miniTitle">Loop affirmations</div><div class="segmented">${[[true,'On'],[false,'Off']].map(([v,text])=>`<button data-loop="${v}" class="${s.loop===v?'on':''}" aria-pressed="${s.loop===v}">${text}</button>`).join('')}</div></div>
+  <div class="fields gap essentials"><label>Voice<select id="voice"><option value="flite">Offline Flite · SLT</option><option value="recording" ${voice==='recording'?'selected':''}>Recorded speech</option></select></label>
+  <div><div class="miniTitle">Loop affirmations</div><div class="segmented">${[[true,'On'],[false,'Off']].map(([v,text])=>`<button data-loop="${v}" class="${s.loop===v?'on':''}" aria-pressed="${s.loop===v}">${text}</button>`).join('')}</div></div></div>
+  ${voice==='recording'?`<p>Choose one PCM WAV per nonblank line, in order. Confirm the list before approval.</p><input type="file" id="takes" multiple accept=".wav"><p id="order">${files.map(f=>esc(f.name)).join(' · ')}</p>`:''}
+  <p class="problem" id="outlookProblem" role="alert" hidden></p>
+  <p>Words may be audible. Review the transcript before playback.</p>
+  <div class="actions"><button class="primary" id="approve">Review &amp; approve</button><button class="ghost" id="remove">Clear workspace</button></div>
+  <details class="advanced" id="advanced" ${advanced?'open':''}><summary>${icon('tune')}Advanced Settings${icon('down')}</summary>
+  <div class="fields">${num('Speech starts · seconds','speechStart',0,1800)}${select('Playback order','order',{sequential:'Script order',shuffled:'Shuffled · repeatable'})}
   <label>Gap between lines · s<input type="number" min="0" max="60" step="0.1" data-set="lineGap" value="${s.lineGap??''}"></label>
   <label>Gap between passes · s<input type="number" min="0" max="600" step="0.5" data-set="passGap" value="${s.passGap??''}" ${s.loop?'':'disabled'}></label></div>
   <dl class="stats" id="outlook"></dl><p id="outlookNote" aria-live="polite"></p>
-  ${voice==='recording'?`<p>Choose one PCM WAV per nonblank line, in order. Confirm the list before approval.</p><input type="file" id="takes" multiple accept=".wav"><p id="order">${files.map(f=>esc(f.name)).join(' · ')}</p>`:''}
-  <p>Looping repeats complete passes and never cuts an affirmation short. Each occurrence is measured against the background at that moment, and the speech fader trims its −24 dB target. Shuffled order follows the variation seed on the Nature tab. Words may be audible. Review the transcript before playback.</p>
-  <div class="actions"><button class="primary" id="approve">Review &amp; approve</button><button class="ghost" id="remove">Clear workspace</button></div>`
+  <p>Looping repeats complete passes and never cuts an affirmation short. Each occurrence is measured against the background at that moment, and the speech fader trims its −24 dB target. Shuffled order follows the variation seed on the Nature tab.</p></details>`
 }
 function outlook(){
   const key=JSON.stringify([s.script,s.duration,s.loop,s.lineGap,s.passGap,s.order,s.speechStart])
@@ -220,12 +223,14 @@ function showOutlook(){
     ['Occurrences',data?data.occurrences:'—'],['Repeats every',every?'≈ '+(every<90?Math.round(every)+' s':time(every)):'—']]
   $('outlook').innerHTML=stats.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')
   const muted=s.mute.includes('speech')||s.solo.length&&!s.solo.includes('speech')
-  const note=$('outlookNote')
-  note.classList.toggle('problem',Boolean(s.script&&forecast.error))
-  note.textContent=!s.script?'Approve the script to calculate its schedule. Repetition settings never change the approved text.'
-    :forecast.error?forecast.error
+  const problem=s.script?[muted&&'Affirmations are muted in the mixer.',forecast.error].filter(Boolean).join(' '):''
+  const alert=$('outlookProblem')
+  if(alert.textContent!==problem)alert.textContent=problem
+  alert.hidden=!problem
+  $('outlookNote').textContent=!s.script?'Approve the script to calculate its schedule. Repetition settings never change the approved text.'
+    :forecast.error?'No schedule for these settings.'
     :!data?'Calculating from the approved takes…'
-    :(muted?'Affirmations are muted in the mixer. ':'')+`In the ${time(s.duration)} recording, speech runs from ${time(data.first_s)} to ${time(data.last_s)}. Previews render its opening only.`
+    :`In the ${time(s.duration)} recording, speech runs from ${time(data.first_s)} to ${time(data.last_s)}. Previews render its opening only.`
 }
 const asData=f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(f)})
 function bindSpeech(){
@@ -266,7 +271,7 @@ function bindSpeech(){
 function controls(){
   all('[data-tab]').forEach(el=>el.classList.toggle('on',el.dataset.tab===tab))
   $('controls').innerHTML=({music,nature,frequency:frequencies,speech})[tab]()
-  if(tab==='speech'){bindSpeech();outlook()}
+  if(tab==='speech'){bindSpeech();outlook();$('advanced').ontoggle=e=>advanced=e.target.open}
   all('[data-set]').forEach(el=>{
     const key=el.dataset.set
     function update(){
