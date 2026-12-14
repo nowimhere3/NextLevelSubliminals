@@ -1,0 +1,147 @@
+"""Local FFmpeg transport. Only fixed graphs and generated filenames reach FFmpeg."""
+
+import hashlib
+import json
+import math
+import platform
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from .job import PILOT as P
+
+TOOLS = {
+    "ffmpeg": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
+    "ffprobe": "02264dfa4f56baaa31e443ece8aa16d397f6b008200e7fd184d22b9009e75fd3",
+}
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def execute(command, folder, data=None):
+    result = subprocess.run(command, cwd=folder, input=data, capture_output=True, timeout=90)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace")[-1000:])
+    return result
+
+
+def raw_input(channels, filename="pipe:0"):
+    return ["-f", "f32le", "-ar", str(P.rate), "-ac", str(channels), "-i", filename]
+
+
+def wav_input(name):
+    return ["-protocol_whitelist", "file", "-f", "wav", "-i", name]
+
+
+class Media:
+    def __init__(self, folder, needs_flite):
+        self.folder = folder
+        self.tools = {"python": platform.python_version(), "numpy": np.__version__}
+        self.paths = {}
+        for name, expected in TOOLS.items():
+            path = shutil.which(name)
+            if not path or file_hash(Path(path)) != expected:
+                raise ValueError(f"Missing or unverified {name} executable")
+            self.paths[name] = path
+            version = execute([path, "-version"], folder).stdout.decode().splitlines()[0]
+            self.tools[name] = {"version": version, "sha256": expected}
+        filters = self.ff("-filters").stdout.decode().splitlines()
+        available = {row.split()[1] for row in filters if len(row.split()) >= 2}
+        required = {"amix", "afade", "highpass", "aresample", "volume", "anoisesrc", "loudnorm"}
+        if needs_flite:
+            required.add("flite")
+        if required - available:
+            raise ValueError(f"Unavailable filters: {sorted(required - available)}")
+
+    def ff(self, *args, data=None, log="error"):
+        return execute([self.paths["ffmpeg"], "-nostdin", "-hide_banner", "-v", log,
+                        "-nostats", "-xerror", "-n", *args], self.folder, data)
+
+    def probe(self, name):
+        result = execute([self.paths["ffprobe"], "-v", "error", "-show_streams",
+                          "-of", "json", *wav_input(name)], self.folder)
+        streams = json.loads(result.stdout)["streams"]
+        if len(streams) != 1 or streams[0]["codec_type"] != "audio":
+            raise ValueError(f"Expected one WAV audio stream in {name}")
+        return streams[0]
+
+    def phrase(self, index, line, recording):
+        name = f"take-{index:03}.wav"
+        if recording is None:
+            textfile = self.folder / "line.txt"
+            textfile.write_bytes(line.encode())
+            self.ff("-f", "lavfi", "-i", "flite=textfile=line.txt:voice=slt",
+                    "-c:a", "pcm_s16le", name)
+            textfile.unlink()
+        else:
+            (self.folder / name).write_bytes(recording)
+        info = self.probe(name)
+        if (not info["codec_name"].startswith("pcm_") or info["channels"] not in (1, 2)
+                or not 8000 <= int(info["sample_rate"]) <= 192000):
+            raise ValueError(f"Invalid PCM recording at line {index}")
+        dry = self.ff(*wav_input(name), "-ac", "1", "-ar", str(P.rate),
+                      "-f", "f32le", "-").stdout
+        values = np.frombuffer(dry, "<f4")
+        if not values.size or not np.isfinite(values).all() or np.max(np.abs(values)) > 1:
+            raise ValueError(f"Invalid audio at line {index}")
+        processed = self.ff(*raw_input(1), "-af", f"highpass=f={P.highpass_hz}",
+                            "-f", "f32le", "-", data=dry).stdout
+        return values, np.frombuffer(processed, "<f4")
+
+    def pink(self, seed):
+        source = f"anoisesrc=c=pink:r={P.rate}:d={P.seconds}:a={P.noise_amplitude}:seed={seed}"
+        result = self.ff("-f", "lavfi", "-i", source, "-f", "f32le", "-")
+        return np.frombuffer(result.stdout, "<f4").reshape(P.frames)
+
+    def mix(self, bed, voice):
+        # Run the muted control through the same graph, including timing and fades.
+        bed.tofile(self.folder / "bed.f32")
+        voice.tofile(self.folder / "voice.f32")
+        mixes = []
+        for level in (1, 0):
+            graph = (f"[1:a]volume={level}[speech];"
+                     "[0:a][speech]amix=inputs=2:normalize=0:duration=first,"
+                     f"afade=t=in:ss=0:ns={P.margin},"
+                     f"afade=t=out:ss={P.frames-P.margin}:ns={P.margin}")
+            result = self.ff(*raw_input(2, "bed.f32"), *raw_input(2, "voice.f32"),
+                             "-filter_complex", graph, "-f", "f32le", "-")
+            mixes.append(np.frombuffer(result.stdout, "<f4").reshape(P.frames, 2))
+        for name in ("bed.f32", "voice.f32"):
+            (self.folder / name).unlink()
+        return mixes
+
+    def meter(self, stereo):
+        result = self.ff(*raw_input(2), "-af", "loudnorm=print_format=json",
+                         "-f", "null", "-", data=stereo.tobytes(), log="info")
+        log = result.stderr.decode(errors="replace")
+        report = json.JSONDecoder().raw_decode(log[log.rindex("{"):])[0]
+        levels = {"lufs_i": float(report["input_i"]), "dbtp": float(report["input_tp"])}
+        if not all(map(math.isfinite, levels.values())):
+            raise ValueError("Unmeasurable mix")
+        return levels
+
+    def write_wav(self, name, samples):
+        channels = 1 if samples.ndim == 1 else samples.shape[1]
+        self.ff(*raw_input(channels), "-c:a", "pcm_s24le", name,
+                data=samples.astype("<f4", copy=False).tobytes())
+
+    def read_wav(self, name, expected):
+        info = self.probe(name)
+        channels = 1 if expected.ndim == 1 else expected.shape[1]
+        if (info["codec_name"] != "pcm_s24le" or int(info["sample_rate"]) != P.rate
+                or info["channels"] != channels):
+            raise ValueError(f"Format mismatch in {name}")
+        data = self.ff(*wav_input(name), "-f", "f32le", "-").stdout
+        decoded = np.frombuffer(data, "<f4")
+        if decoded.size != expected.size or not np.isfinite(decoded).all():
+            raise ValueError(f"Invalid samples or length in {name}")
+        decoded = decoded.reshape(expected.shape)
+        error = float(np.max(np.abs(decoded - expected)))
+        if not math.isfinite(error) or error > 2 ** -23:
+            raise ValueError(f"Unexpected PCM or clipping in {name}")
+        return decoded

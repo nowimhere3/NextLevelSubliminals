@@ -25,6 +25,7 @@ build/
 dist/
 
 # Generated and source audio
+private/
 *.wav
 *.mp3
 *.flac
