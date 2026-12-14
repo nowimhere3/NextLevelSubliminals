@@ -6,6 +6,7 @@ from .job import Job, ROOT, PRIVATE, destination_for, read_voice, local_path, di
 from .music import validate_score
 from .nature import validate_layers
 from .pitch import Frequency, number, keys, validate_tuning
+from .speech import TIMING, check_timing
 
 
 @dataclass(frozen=True)
@@ -67,9 +68,9 @@ def load_scene(config, output=None, duration=None):
     transcript, lines, recordings = b"", [], []
     if config.get("content") is not None:
         content = config["content"]
-        keys(content, "folder transcript approved_sha256 voice start_s trim_db",
+        keys(content, "folder transcript approved_sha256 voice trim_db " + " ".join(TIMING),
              "folder transcript approved_sha256 voice")
-        number(content.get("start_s", 5), 0, length, "Speech start")
+        check_timing(content, length)
         number(content.get("trim_db", 0), -24, 12, "Speech trim")
         folder = local_path(ROOT, content["folder"])
         if not folder.is_relative_to(PRIVATE):

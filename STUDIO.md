@@ -17,7 +17,15 @@ Try **Heart Chakra → Nature**. Reduce Okanagan snowmelt by 3 dB and check Wind
 
 Import UTF-8 text or enter one phrase per nonblank line. Review the text and confirm internal rights before approval. The supplied offline Flite SLT voice supports plain English with limited punctuation. For recordings, choose one approved PCM WAV per line in the displayed order. WAVs are limited to 64 MB per take and 128 MB combined. The engine verifies the PCM format at render time. Original takes and exact text stay with the local job. Save a preset to reopen the approved revision.
 
-Only a single masked pass is available. Speech starts at the chosen second and must fit between fades with 0.5-second gaps. Choose a longer preview or full recording when necessary. The trim is relative to a measured −24 dB active-speech target. Check the disclosure, isolated speech and band flags in Verification.json. Speech may be audible. Whisper modes, collections, advanced scheduling and live DSP are outside this build.
+Affirmations loop by default. Speech starts at the chosen second and repeats the whole script for as many complete passes as fit before the closing fade. No phrase is cut and no partial pass is added, so a short quiet tail can remain. **Loop affirmations → Off** plays each line once.
+
+* **Gap between lines** (default 0.5 s, up to 60) and **gap between passes** (default 2 s, up to 600) set the silence between phrases.
+* **Playback order** follows the script. *Shuffled* reorders each pass and repeats identically for the same variation seed on the Nature tab.
+* The panel counts affirmations, repetitions, occurrences and the time between repetitions for the full recording, using the approved takes. Changing these settings never alters or re-approves the script.
+* A preview must be long enough for one complete pass.
+* Presets saved with a script before looping existed still play once until you turn looping on.
+
+Each unique take is generated once and reused. Every occurrence is calibrated against the background at its own position. The trim is relative to a measured −24 dB active-speech target. Check the disclosure, isolated speech and band flags in Verification.json. Speech may be audible. Whisper modes, collections, timed or per-line scheduling and live DSP are outside this build.
 
 ## Technical boundaries
 

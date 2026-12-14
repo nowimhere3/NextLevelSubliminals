@@ -1,18 +1,36 @@
 """Translate constrained studio controls to the engine's schema 2 contract."""
+from functools import lru_cache
 import json
 import re
 import secrets
 import shutil
+import tempfile
+from pathlib import Path
 
-from nls.job import ROOT, digest, local_path, read_file, read_json
+from nls.job import ROOT, digest, local_path, read_file, read_json, read_voice
+from nls.media import Media
 from nls.pitch import CHAKRAS, SOLFEGGIO, hz, number
 from nls.scene import load_scene
+from nls.speech import check_timing, plan_speech, takes
 
 FACTORY = ("root", "sacral", "solar-plexus", "heart", "throat", "third-eye", "crown",
            "hybrid", "hybrid-pair")
 BUSES = ("resonance", "instrument", "nature", "frequency", "speech", "noise")
 SOURCES = ("snow", "stream", "wind", "droplets")
 FLITE = {"provider": "flite", "voice": "slt", "rights_id": "flite-slt-internal"}
+REPEAT = dict(loop=True, lineGap=.5, passGap=2, order="sequential")
+
+
+def upgrade(s):
+    """Settings saved before repetition controls keep a single pass if they include speech."""
+    if isinstance(s, dict) and not REPEAT.keys() & s.keys():
+        return s | REPEAT | {"loop": not s.get("script")}
+    return s
+
+
+def timing(s):
+    return dict(start_s=s["speechStart"], line_gap_s=s["lineGap"], loop=s["loop"],
+                pass_gap_s=s["passGap"], order=s["order"])
 
 
 def folder(section, key=None):
@@ -47,7 +65,7 @@ def defaults(key):
                 mode="binaural" if pair else "off", carrier=171.43931361256554 if pair else 180,
                 beat=6, sweep=pair, endBeat=4, endCarrier=171.43931361256554 if pair else 180,
                 start=8 if pair else 0, hold=9 if pair else 0, ramp=22 if pair else 10,
-                stop=52 if pair else None, noise="off", script=None, speechStart=5,
+                stop=52 if pair else None, noise="off", script=None, speechStart=5, **REPEAT,
                 gain=dict(zip(BUSES, (0, 0, 0, -24 if pair else -30, 0, -24))),
                 mute=[], solo=[])
 
@@ -116,6 +134,7 @@ def frequency(s, duration, full):
 
 
 def compile_job(s, output, preview=None):
+    s = upgrade(s)
     cfg = factory(s["base"])
     if set(s) != set(defaults(s["base"])):
         raise ValueError("Incomplete studio settings")
@@ -188,7 +207,7 @@ def compile_job(s, output, preview=None):
         approval = read_json(local_path(asset, "approved.json"))
         cfg["content"] = dict(folder=asset.relative_to(ROOT).as_posix(), transcript="script.txt",
                               approved_sha256=approval["hash"], voice=approval["voice"],
-                              start_s=s["speechStart"], trim_db=gains["speech"])
+                              trim_db=gains["speech"], **timing(s))
     if not (cfg["nature"] or cfg["scores"] or cfg["frequencies"]):
         raise ValueError("Enable a background layer. Use Dry speech after rendering for speech alone.")
     return load_scene(cfg)
@@ -218,7 +237,6 @@ def approve(text, takes=None):
                 voice["takes"].append(dict(line_id=i, file=name, rights_id=str(i)))
                 rights[str(i)] = dict(internal_use=True, sha256=digest(item), line_sha256=digest(line.encode()))
             store(path/"rights.json", rights)
-        from nls.job import read_voice
         read_voice({"voice": voice, "transcript": "script.txt"}, path, 2000)
         store(path/"approved.json", {"hash": digest(data), "voice": voice})
     except BaseException:
@@ -243,13 +261,48 @@ def saved():
 
 def load_saved(key):
     entry = folder("recipes", key)
-    return read_json(local_path(entry.parent, entry.name + ".json"))["settings"]
+    return upgrade(read_json(local_path(entry.parent, entry.name + ".json"))["settings"])
 
 
 def save(settings):
+    settings = upgrade(settings)
     key = secrets.token_hex(12)
     job = compile_job(settings, "Studio-" + key)
     directory = folder("recipes")
     directory.mkdir(parents=True, exist_ok=True)
     store(directory/(key+".json"), dict(settings=settings, job=job.config))
     return {"id": key, "saved": saved()}
+
+
+def approved_script(key):
+    path = folder("scripts", key)
+    approval = read_json(local_path(path, "approved.json"))
+    data = read_file(local_path(path, "script.txt"), 64000)
+    if digest(data) != approval["hash"]:
+        raise ValueError("Script no longer matches approval")
+    return path, data, approval["voice"]
+
+
+@lru_cache(maxsize=8)
+def measured(path, approved):
+    """Take lengths of one immutable approved script, generated exactly as a render would."""
+    _, lines, recordings = read_voice(
+        {"voice": json.loads(approved), "transcript": "script.txt"}, Path(path), 2000)
+    with tempfile.TemporaryDirectory(prefix=".measure-", dir=ROOT/"private") as scratch:
+        media = Media(Path(scratch), not recordings)
+        return tuple(length for _, _, length in takes(media, lines, recordings))
+
+
+def outlook(s):
+    """The schedule that a full render of these settings would use."""
+    s = upgrade(s)
+    duration = number(s["duration"], 2, 1800, "Duration in seconds")
+    content = timing(s)
+    check_timing(content, duration)
+    if not s["script"]:
+        raise ValueError("Approve the script to calculate the schedule")
+    path, _, voice = approved_script(s["script"])
+    lengths = measured(str(path), json.dumps(voice, sort_keys=True))
+    rows, summary = plan_speech(lengths, duration, content, s["seed"])
+    return dict(summary, lines=len(lengths), first_s=rows[0]["start"]/48000,
+                last_s=rows[-1]["end_exclusive"]/48000)

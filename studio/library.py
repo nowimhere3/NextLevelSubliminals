@@ -11,6 +11,7 @@ import numpy as np
 
 from nls.job import ROOT, digest, local_path
 from nls.media import TOOLS, file_hash
+from nls.speech import TIMING
 
 TRACKS = ("Master.wav", "Master.flac", "Music.wav", "Nature.wav", "Frequency.wav",
           "Speech.wav", "Background.wav", "Masked speech.wav", "Dry speech.wav")
@@ -22,7 +23,8 @@ def identifier(name):
 
 def read(folder, name):
     path = local_path(folder, name)
-    if path.stat().st_size > 16_000_000:
+    # A looped schedule records every occurrence, so verification can be large.
+    if path.stat().st_size > 64_000_000:
         raise ValueError("Oversized render metadata")
     return json.loads(path.read_bytes())
 
@@ -84,7 +86,7 @@ def details(key):
     cfg = job.get("job", job)
     content = cfg.pop("content", None)
     if content:
-        cfg["content"] = {k: content[k] for k in ("start_s", "trim_db", "approved_sha256") if k in content}
+        cfg["content"] = {k: content[k] for k in (*TIMING, "trim_db", "approved_sha256") if k in content}
         cfg["content"]["provider"] = content["voice"]["provider"]
     notice = ""
     if info["speech"]:

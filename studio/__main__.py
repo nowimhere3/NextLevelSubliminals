@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlsplit, parse_qs
 import webbrowser
 
-from nls.job import local_path, read_file, read_json, unique_fields, digest
+from nls.job import unique_fields
 from nls.progress import observer
 from nls.render import render
 from . import library, recipes
@@ -98,12 +98,10 @@ def action(endpoint, body):
             raise ValueError("Confirm text and internal-use rights first")
         return recipes.approve(body["text"], [base64.b64decode(x, validate=True) for x in body["takes"]])
     if endpoint == "/api/script":
-        path = recipes.folder("scripts", body["id"])
-        approval = read_json(local_path(path, "approved.json"))
-        data = read_file(local_path(path, "script.txt"), 64000)
-        if digest(data) != approval["hash"]:
-            raise ValueError("Script no longer matches approval")
-        return {"text": data.decode(), "voice": approval["voice"]["provider"]}
+        _, data, voice = recipes.approved_script(body["id"])
+        return {"text": data.decode(), "voice": voice["provider"]}
+    if endpoint == "/api/schedule":
+        return recipes.outlook(body["settings"])
     if endpoint == "/api/details":
         return library.details(body["id"])
     if endpoint == "/api/open":

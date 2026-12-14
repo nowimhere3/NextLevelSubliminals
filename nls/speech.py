@@ -1,4 +1,4 @@
-"""Single-pass speech placement against a frozen, time-aligned background."""
+"""Whole-phrase speech scheduling against a frozen, time-aligned background."""
 
 import numpy as np
 
@@ -6,9 +6,83 @@ from .audio import active_samples, amplitude, relative_db, rms
 from .blocks import FRAME_BYTES, chunks, read
 from .job import PILOT, digest
 from .media import raw_input
-from .pitch import RATE
+from .pitch import RATE, number
+from .progress import report
 
 BANDS = [(250, 500), (500, 2000), (2000, 6000)]
+ORDERS = ("sequential", "shuffled")
+# Recipes written without these fields keep the original single pass.
+TIMING = {"start_s": 5, "line_gap_s": PILOT.gap/RATE, "loop": False, "pass_gap_s": 2,
+          "order": "sequential"}
+MAX_OCCURRENCES = 20000
+
+
+def check_timing(content, duration):
+    timing = TIMING | {k: content[k] for k in TIMING if k in content}
+    number(timing["start_s"], 0, duration, "Speech start")
+    number(timing["line_gap_s"], 0, 60, "Gap between affirmations")
+    number(timing["pass_gap_s"], 0, 600, "Gap between passes")
+    if type(timing["loop"]) is not bool:
+        raise ValueError("loop must be boolean")
+    if timing["order"] not in ORDERS:
+        raise ValueError("Use sequential or shuffled order")
+    return timing
+
+
+def plan_speech(lengths, duration, content, seed):
+    """Place whole phrases only. Looping schedules complete passes and no partial one."""
+    timing = check_timing(content, duration)
+    start = round(timing["start_s"]*RATE)
+    gap = round(timing["line_gap_s"]*RATE)
+    rest = round(timing["pass_gap_s"]*RATE)
+    opening = round(min(3.2, duration/3)*RATE)
+    closing = duration*RATE-round(min(5.1, duration/3)*RATE)
+    if start < opening:
+        raise ValueError("Speech would enter the opening fade")
+    span = sum(lengths)+gap*(len(lengths)-1)
+    passes = 1
+    if timing["loop"]:
+        if start+span > closing:
+            raise ValueError(f"One complete pass needs {span/RATE:.1f} s but {max(0, closing-start)/RATE:.1f} s "
+                             "is available. Use a longer preview or recording, shorter gaps or an earlier start.")
+        passes += (closing-start-span)//(span+rest)
+    else:
+        end = start-gap
+        for i, length in enumerate(lengths, 1):
+            end += gap+length
+            if end > closing:
+                raise ValueError(f"Line {i} would enter the closing fade or exceed the scene")
+    if passes*len(lengths) > MAX_OCCURRENCES:
+        raise ValueError(f"More than {MAX_OCCURRENCES} affirmations would be scheduled. Lengthen the gaps.")
+    rows = []
+    for turn in range(passes):
+        order = range(len(lengths))
+        if timing["order"] == "shuffled":
+            # Hash ordering repeats exactly for a seed on any Python or NumPy version.
+            order = sorted(order, key=lambda i: digest(f"{seed}:{turn}:{i}".encode()))
+        for i in order:
+            rows.append({"line_id": i+1, "pass": turn+1, "start": start,
+                         "end_exclusive": start+lengths[i]})
+            start += lengths[i]+gap
+        start += rest-gap
+    return rows, {**{k: v for k, v in timing.items() if k != "start_s"},
+                  "passes": passes, "occurrences": len(rows), "order_seed": seed,
+                  "interval_s": (span+rest)/RATE if passes > 1 else None}
+
+
+def takes(media, lines, recordings):
+    """Generate or decode each unique take once. Spool it so memory holds one phrase."""
+    made = {}
+    for i, line in enumerate(lines, 1):
+        recording = recordings[i-1] if recordings else None
+        key = (line, digest(recording) if recording else None)
+        if key not in made:
+            dry, filtered = media.phrase(i, line, recording)
+            paths = media.folder/f"dry-{i:03}.f32", media.folder/f"voice-{i:03}.f32"
+            dry.tofile(paths[0])
+            filtered.tofile(paths[1])
+            made[key] = (*paths, len(filtered))
+        yield made[key]
 
 
 def masking(voice, bed, active, start, target):
@@ -39,20 +113,26 @@ def place_speech(media, job, bed, qa):
     content = job.config["content"]
     target = PILOT.ratio_db + content.get("trim_db", 0)
     frames = job.config["duration_s"]*RATE
-    start = round(content.get("start_s", 5)*RATE)
     folder = media.folder
     speech = folder/"speech.f32"
+    phrases = []
+    # The dry reference holds each affirmation once, in script order.
+    silence = np.zeros(round(content.get("line_gap_s", TIMING["line_gap_s"])*RATE), "<f4")
+    with (folder/"solo.f32").open("xb") as solo:
+        for dry, voice, length in takes(media, job.lines, job.recordings):
+            if phrases:
+                silence.tofile(solo)
+            np.fromfile(dry, "<f4").tofile(solo)
+            phrases.append((voice, length))
+    schedule, repetition = plan_speech([length for _, length in phrases],
+                                       job.config["duration_s"], content, job.config["seed"])
     rows = []
-    with bed.open("rb") as reference, speech.open("xb") as stem, (folder/"solo.f32").open("xb") as solo:
+    with bed.open("rb") as reference, speech.open("xb") as stem:
         stem.truncate(frames*FRAME_BYTES)
-        for i, line in enumerate(job.lines, 1):
-            take = job.recordings[i-1] if job.recordings else None
-            dry, filtered = media.phrase(i, line, take)
-            end = start+len(filtered)
-            if end > frames-round(min(5.1, job.config["duration_s"]/3)*RATE):
-                raise ValueError(f"Line {i} would enter the closing fade or exceed the scene")
-            if start < round(min(3.2, job.config["duration_s"]/3)*RATE):
-                raise ValueError("Speech would enter the opening fade")
+        for count, spot in enumerate(schedule):
+            report("Calibrating speech", count, len(schedule))
+            i, start = spot["line_id"], spot["start"]
+            filtered = np.fromfile(phrases[i-1][0], "<f4")
             reference.seek(start*FRAME_BYTES)
             section = read(reference, len(filtered))
             active = active_samples(filtered)
@@ -62,18 +142,13 @@ def place_speech(media, job, bed, qa):
             achieved = relative_db(rms(voice[active]), rms(section[active]))
             if abs(achieved-target) > .25:
                 raise ValueError(f"Line {i} failed calibration")
-            row = {"line_id": i, "line_sha256": digest(line.encode()), "start": start,
-                   "end_exclusive": end, "active_frames": int(active.sum()),
-                   "trim_db": trim, "pooled_db": achieved,
+            row = {**spot, "line_sha256": digest(job.lines[i-1].encode()),
+                   "active_frames": int(active.sum()), "trim_db": trim, "pooled_db": achieved,
                    "lr_db": [relative_db(rms(voice[active]), rms(c[active])) for c in section.T]}
             row.update(masking(voice, section, active, start, target))
             rows.append(row)
             stem.seek(start*FRAME_BYTES)
             np.column_stack((voice, voice)).astype("<f4").tofile(stem)
-            if i > 1:
-                np.zeros(PILOT.gap, "<f4").tofile(solo)
-            dry.tofile(solo)
-            start = end + PILOT.gap
 
     media.ff(*raw_input(1, "solo.f32"), "-c:a", "pcm_s24le", "-rf64", "auto", "Dry speech.wav")
     # Independent FFmpeg sum. Read the committed float bus back against the muted control.
@@ -86,12 +161,16 @@ def place_speech(media, job, bed, qa):
         error = max(error, float(np.max(np.abs(diff))))
     if error > 1e-6:
         raise ValueError("Voice-muted control mismatch")
-    qa["speech"] = {"target_db": target, "residual": error, "schedule": rows,
-                    "review_required": True}
+    qa["speech"] = {"target_db": target, "residual": error, "repetition": repetition,
+                    "schedule": rows, "review_required": True}
     (folder/"Transcript.txt").write_bytes(job.transcript)
+    often = "once per line"
+    if repetition["passes"] > 1:
+        often = (f"each line repeating {repetition['passes']} times in "
+                 f"{repetition['order']} order")
     notice = (
         f"Internal audition of {job.config['name']}\n"
-        "This track includes quiet speech, once per line, under the soundscape. "
+        f"This track includes quiet speech, {often}, under the soundscape. "
         "Words can be audible. Review the exact text below before listening. "
         "Use Dry speech.wav at low volume for the isolated reference.\n\n"
     )
