@@ -1,0 +1,57 @@
+{
+  "schema": 2,
+  "name": "Third Eye Chakra - A - Blue Hour",
+  "output": "Third Eye Chakra - A - Blue Hour",
+  "duration_s": 60,
+  "format": "wav",
+  "seed": 532,
+  "tuning": {
+    "a4_hz": 432,
+    "temperament": "equal"
+  },
+  "scores": [
+    {
+      "chakra": "Third Eye",
+      "octave": 2,
+      "pads": [
+        ["pad",0,-4,0.63,0.02,66,1],
+        ["pad",7,-3,0.34,-0.33,25,1],
+        ["pad",12,-1,0.38,0.16,62,1],
+        ["pad",14,7,0.14,-0.28,23,1],
+        ["pad",19,11,0.13,0.19,31,1],
+        ["pad",5,20,0.24,-0.2,45,1],
+        ["pad",9,25,0.19,0.28,43,1],
+        ["pad",7,37,0.32,-0.29,64,1],
+        ["pad",16,43,0.15,0.31,63,1],
+        ["sine",24,0,0.215,0,65,1]
+      ],
+      "strikes": [
+        ["glass",24,3.8,0.28,-0.22],
+        ["glass",19,13.2,0.32,0.24],
+        ["glass",26,21,0.16,0.34],
+        ["glass",24,28,0.24,-0.36],
+        ["glass",21,36,0.17,-0.07],
+        ["glass",12,47,0.39,0.18],
+        ["glass",24,51,0.17,-0.1]
+      ]
+    }
+  ],
+  "room": {
+    "seed": 540,
+    "seconds": 8.8,
+    "wet": 0.56,
+    "width": 1.18
+  },
+  "nature": [
+    {
+      "asset": "wind",
+      "offset_s": 125,
+      "hp": 165,
+      "lp": 3000,
+      "gain_db": 0
+    }
+  ],
+  "nature_lu": -15,
+  "frequencies": [],
+  "stems": false
+}

@@ -1,0 +1,91 @@
+{
+  "schema": 2,
+  "name": "Hybrid Signature - Returning - With pair",
+  "output": "Hybrid Signature - Returning - With pair",
+  "duration_s": 60,
+  "format": "wav",
+  "seed": 536,
+  "tuning": {
+    "a4_hz": 432,
+    "temperament": "equal"
+  },
+  "scores": [
+    {
+      "chakra": "Root",
+      "octave": 2,
+      "pads": [
+        ["pad",0,-4,0.49,-0.05,32,1],
+        ["pad",7,-2,0.28,0.25,25,1],
+        ["pad",12,1,0.42,-0.19,65,1],
+        ["pad",16,6,0.14,0.26,22,1],
+        ["pad",5,14,0.52,0.06,49,1],
+        ["pad",17,18,0.32,0.24,49,1],
+        ["pad",21,25,0.17,-0.31,42,1],
+        ["pad",0,36,0.45,0.04,65,1],
+        ["pad",7,41,0.25,-0.27,65,1],
+        ["pad",14,42,0.11,0.29,56,1]
+      ],
+      "strikes": [
+        ["felt",24,3,0.31,-0.31],
+        ["felt",19,7.6,0.24,0.29],
+        ["felt",26,13,0.145,0.36],
+        ["felt",24,17,0.28,0.2],
+        ["felt",29,24,0.35,-0.24],
+        ["felt",33,27,0.13,0.21],
+        ["felt",31,33,0.145,-0.27],
+        ["felt",24,39,0.28,0.26],
+        ["felt",19,44.2,0.24,-0.27],
+        ["felt",24,50,0.29,0.2],
+        ["bronze",12,9.2,0.29,0.21],
+        ["bronze",17,22.5,0.24,-0.38],
+        ["bronze",24,46,0.18,-0.1]
+      ]
+    }
+  ],
+  "room": {
+    "seconds": 6.6,
+    "wet": 0.43,
+    "width": 1.49
+  },
+  "nature": [
+    {
+      "asset": "snow",
+      "offset_s": 1340,
+      "hp": 220,
+      "lp": 5700,
+      "pan": -0.77,
+      "gain_db": -4.5,
+      "swell_s": 22
+    },
+    {
+      "asset": "snow",
+      "offset_s": 1444,
+      "hp": 240,
+      "lp": 5016,
+      "pan": 0.73,
+      "gain_db": -4.5,
+      "swell_s": 29,
+      "phase": 0.25
+    },
+    {
+      "asset": "wind",
+      "offset_s": 190,
+      "hp": 195,
+      "lp": 3900,
+      "gain_db": -9
+    }
+  ],
+  "nature_lu": -6,
+  "frequencies": [
+    {
+      "type": "binaural",
+      "carrier_hz": 171.43931361256554,
+      "difference_hz": [[0, 6], [9, 6], [31, 4], [44, 4]],
+      "start_s": 8,
+      "end_s": 52,
+      "fade_s": 9,
+      "gain_db": -24
+    }
+  ],
+  "stems": true
+}

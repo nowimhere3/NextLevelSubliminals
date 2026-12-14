@@ -98,11 +98,22 @@ def render(job):
     parent.mkdir(exist_ok=True)
     if destination.exists():
         raise FileExistsError(destination)
-    if shutil.disk_usage(parent).free < 256_000_000 + sum(map(len, job.recordings)):
+    required = 256_000_000 + sum(map(len, job.recordings))
+    producer = produce
+    if job.config["schema"] == 2:
+        from .production import produce_scene
+        producer = produce_scene
+        tracks = max(5, len(job.config["nature"])+2)
+        if job.config["stems"]:
+            tracks += 6
+        if job.lines:
+            tracks += 4
+        required += tracks*job.config["duration_s"]*48000*8
+    if shutil.disk_usage(parent).free < required:
         raise ValueError("Insufficient disk space for staged render")
     stage = Path(tempfile.mkdtemp(prefix=".pending-", dir=parent))
     try:
-        qa = produce(job, stage)
+        qa = producer(job, stage)
         # Windows rename fails if a concurrent job has already claimed this name.
         os.rename(stage, destination)
         return qa

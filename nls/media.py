@@ -23,8 +23,8 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def execute(command, folder, data=None):
-    result = subprocess.run(command, cwd=folder, input=data, capture_output=True, timeout=90)
+def execute(command, folder, data=None, timeout=90):
+    result = subprocess.run(command, cwd=folder, input=data, capture_output=True, timeout=timeout)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors="replace")[-1000:])
     return result
@@ -39,7 +39,8 @@ def wav_input(name):
 
 
 class Media:
-    def __init__(self, folder, needs_flite):
+    def __init__(self, folder, needs_flite, timeout=90):
+        self.timeout = timeout
         self.folder = folder
         self.tools = {"python": platform.python_version(), "numpy": np.__version__}
         self.paths = {}
@@ -60,7 +61,11 @@ class Media:
 
     def ff(self, *args, data=None, log="error"):
         return execute([self.paths["ffmpeg"], "-nostdin", "-hide_banner", "-v", log,
-                        "-nostats", "-xerror", "-n", *args], self.folder, data)
+                        "-nostats", "-xerror", "-n", *args], self.folder, data, self.timeout)
+
+    def ffprobe(self, name):
+        return execute([self.paths["ffprobe"], "-v", "error", "-show_streams",
+                        "-of", "json", "-protocol_whitelist", "file", name], self.folder).stdout
 
     def probe(self, name):
         result = execute([self.paths["ffprobe"], "-v", "error", "-show_streams",

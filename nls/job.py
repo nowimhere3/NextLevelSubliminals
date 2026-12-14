@@ -1,4 +1,4 @@
-"""Version 1 jobs and the private, local input boundary."""
+"""Job dispatch, version 1 validation and the private local input boundary."""
 
 import hashlib
 import json
@@ -116,11 +116,16 @@ def approved_recordings(voice, lines, folder):
     return recordings
 
 
-def load_job(filename, output=None):
+def load_job(filename, output=None, duration=None):
     path = local_path(ROOT, filename)
-    if not path.is_relative_to(PRIVATE):
-        raise ValueError("Place jobs under private/")
+    if not (path.is_relative_to(PRIVATE) or path.is_relative_to(ROOT / "presets")):
+        raise ValueError("Place jobs under private/ or presets/")
     config = read_json(path)
+    if isinstance(config, dict) and config.get("schema") == 2:
+        from .scene import load_scene
+        return load_scene(config, output, duration)
+    if not path.is_relative_to(PRIVATE) or duration is not None:
+        raise ValueError("Schema 1 uses private/ and a fixed duration")
     fields(config, "schema job_id preset duration_s transcript voice seed "
                    "speech_trim_db bed_trim_db output")
     if (type(config["schema"]) is not int or config["schema"] != 1
@@ -135,15 +140,22 @@ def load_job(filename, output=None):
         if type(value) not in (int, float) or not -24 <= value <= 24:
             raise ValueError(f"{name} must be between -24 and +24 dB")
 
-    transcript = read_file(local_path(path.parent, config["transcript"]), 64_000)
+    transcript, lines, recordings = read_voice(config, path.parent, 120)
+    if output is not None:
+        config["output"] = output
+    return Job(config, transcript, lines, recordings, destination_for(config["output"]))
+
+
+def read_voice(config, folder, limit):
+    transcript = read_file(local_path(folder, config["transcript"]), 64_000)
     lines = [s.strip() for s in transcript.decode("utf-8-sig").splitlines() if s.strip()]
-    if not lines or len(lines) > 120:
-        raise ValueError("Expected 1 to 120 nonblank phrases")
+    if not lines or len(lines) > limit:
+        raise ValueError(f"Expected 1 to {limit} nonblank phrases")
     voice = config["voice"]
     if not isinstance(voice, dict):
         raise ValueError("Missing voice source")
     if voice.get("provider") == "recording":
-        recordings = approved_recordings(voice, lines, path.parent)
+        recordings = approved_recordings(voice, lines, folder)
     else:
         if voice != {"provider": "flite", "voice": "slt", "rights_id": "flite-slt-internal"}:
             raise ValueError("Unsupported or unauthorized voice")
@@ -154,10 +166,12 @@ def load_job(filename, output=None):
                 raise ValueError(f"Use plain English or an approved recording for line {i}")
         recordings = []
 
-    if output is not None:
-        config["output"] = output
+    return transcript, lines, recordings
+
+
+def destination_for(output):
     folder = local_path(ROOT, "renders")
-    destination = local_path(folder, config["output"])
+    destination = local_path(folder, output)
     if destination.parent != RENDERS or destination.exists():
         raise ValueError("Choose a new single folder name under renders/")
-    return Job(config, transcript, lines, recordings, destination)
+    return destination

@@ -1,0 +1,77 @@
+{
+  "schema": 2,
+  "name": "Root Chakra - C - Understory",
+  "output": "Root Chakra - C - Understory",
+  "duration_s": 60,
+  "format": "wav",
+  "seed": 530,
+  "tuning": {
+    "a4_hz": 432,
+    "temperament": "equal"
+  },
+  "scores": [
+    {
+      "chakra": "Root",
+      "octave": 2,
+      "pads": [
+        ["pad",0,-4,0.8,0,64,1],
+        ["pad",7,-2,0.42,-0.29,27,1],
+        ["pad",12,2,0.5,0.27,44,1],
+        ["pad",15,10,0.19,0.35,25,1],
+        ["pad",10,20,0.22,-0.39,40,1],
+        ["pad",5,25,0.37,0.18,44,1],
+        ["pad",7,38,0.43,-0.22,64,1],
+        ["pad",12,42,0.37,0.18,66,1],
+        ["pad",19,46,0.13,0.36,62,1]
+      ],
+      "strikes": [
+        ["bronze",12,3,0.43,-0.17],
+        ["bronze",17,27,0.27,0.25],
+        ["bronze",12,45,0.37,0.08],
+        ["felt",19,8,0.24,0.2],
+        ["felt",22,14,0.2,-0.3],
+        ["felt",24,18,0.24,0.22],
+        ["felt",19,30,0.26,0.16],
+        ["felt",17,33,0.17,-0.38],
+        ["felt",12,39,0.27,-0.24],
+        ["felt",19,50,0.17,0.22]
+      ]
+    }
+  ],
+  "room": {
+    "seconds": 4.7,
+    "wet": 0.37,
+    "width": 1.65
+  },
+  "nature": [
+    {
+      "asset": "wind",
+      "offset_s": 0,
+      "hp": 115,
+      "lp": 4200,
+      "gain_db": 0
+    },
+    {
+      "asset": "snow",
+      "offset_s": 118,
+      "hp": 220,
+      "lp": 4400,
+      "pan": -0.77,
+      "gain_db": -15.25,
+      "swell_s": 22
+    },
+    {
+      "asset": "snow",
+      "offset_s": 222,
+      "hp": 240,
+      "lp": 3872,
+      "pan": 0.73,
+      "gain_db": -15.25,
+      "swell_s": 29,
+      "phase": 0.25
+    }
+  ],
+  "nature_lu": -8,
+  "frequencies": [],
+  "stems": true
+}
