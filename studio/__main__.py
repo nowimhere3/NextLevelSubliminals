@@ -96,7 +96,12 @@ def action(endpoint, body):
     if endpoint == "/api/approve":
         if body.get("confirmed") is not True:
             raise ValueError("Confirm text and internal-use rights first")
-        return recipes.approve(body["text"], [base64.b64decode(x, validate=True) for x in body["takes"]])
+        return recipes.approve(body["text"], [base64.b64decode(x, validate=True) for x in body["takes"]],
+                               body.get("whispered", False))
+    if endpoint == "/api/collections/save":
+        return recipes.save_collection(body["name"], body.get("script"), body.get("text"))
+    if endpoint == "/api/collections/load":
+        return recipes.load_collection(body["id"])
     if endpoint == "/api/script":
         _, data, voice = recipes.approved_script(body["id"])
         return {"text": data.decode(), "voice": voice["provider"]}
@@ -134,7 +139,8 @@ class Handler(BaseHTTPRequestHandler):
                    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                    "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
                    "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; "
-                   "style-src 'self' 'unsafe-inline'; form-action 'none'; img-src 'self' data:"}
+                   "style-src 'self' 'unsafe-inline'; form-action 'none'; img-src 'self' data:; "
+                   "media-src 'self' blob:"}
         for key, value in (headers | extra).items():
             self.send_header(key, value)
         self.end_headers()
@@ -178,6 +184,13 @@ class Handler(BaseHTTPRequestHandler):
                 file, mime = STATIC[url.path]
                 data = (SITE/file).read_bytes()
                 self.headers_for(200, mime+"; charset=utf-8", len(data))
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+            elif url.path == "/audition":
+                params = parse_qs(url.query)
+                data = recipes.audition(params["voice"][0], params.get("mode", ["masked"])[0],
+                                        params.get("script", [None])[0])
+                self.headers_for(200, "audio/wav", len(data))
                 if self.command != "HEAD":
                     self.wfile.write(data)
             elif url.path == "/api/status":

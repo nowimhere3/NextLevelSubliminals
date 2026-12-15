@@ -1,0 +1,38 @@
+{
+  "packages": ["sherpa-onnx==1.13.8", "sherpa-onnx-core==1.13.8"],
+  "models": {
+    "kokoro-multi-lang-v1_0": {
+      "engine": "kokoro",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
+      "size": 349886476,
+      "sha256": "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
+      "files": ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-gb-en.txt"],
+      "license": "Apache-2.0 weights (hexgrad/Kokoro-82M)"
+    },
+    "vits-piper-en_US-norman-medium": {
+      "engine": "piper",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-norman-medium.tar.bz2",
+      "size": 67203672,
+      "sha256": "1f32065d480abe9abc7c7f91442125d0b34c1cc065d1e600466cac408eabf3b8",
+      "files": ["en_US-norman-medium.onnx", "tokens.txt"],
+      "license": "Public-domain LibriVox data, trained from scratch (rhasspy/piper-voices, MIT)"
+    },
+    "vits-piper-en_GB-cori-high": {
+      "engine": "piper",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-high.tar.bz2",
+      "size": 115574061,
+      "sha256": "42922f07738fcde2e49eed4e959635692f73b933de35a6b7c1010162ff566292",
+      "files": ["en_GB-cori-high.onnx", "tokens.txt"],
+      "license": "Public-domain LibriVox data, trained from scratch (rhasspy/piper-voices, MIT)"
+    }
+  },
+  "voices": {
+    "kokoro-af_heart": {"label": "Heart · US female", "model": "kokoro-multi-lang-v1_0", "speaker": 3, "lexicon": "lexicon-us-en.txt"},
+    "kokoro-af_bella": {"label": "Bella · US female", "model": "kokoro-multi-lang-v1_0", "speaker": 2, "lexicon": "lexicon-us-en.txt"},
+    "kokoro-af_nicole": {"label": "Nicole · US female, soft", "model": "kokoro-multi-lang-v1_0", "speaker": 6, "lexicon": "lexicon-us-en.txt"},
+    "kokoro-am_michael": {"label": "Michael · US male", "model": "kokoro-multi-lang-v1_0", "speaker": 16, "lexicon": "lexicon-us-en.txt"},
+    "kokoro-bf_emma": {"label": "Emma · UK female", "model": "kokoro-multi-lang-v1_0", "speaker": 21, "lexicon": "lexicon-gb-en.txt"},
+    "piper-norman": {"label": "Norman · US male", "model": "vits-piper-en_US-norman-medium", "speaker": 0},
+    "piper-cori": {"label": "Cori · UK female", "model": "vits-piper-en_GB-cori-high", "speaker": 0}
+  }
+}

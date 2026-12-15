@@ -98,4 +98,15 @@ Omit `content` for backgrounds. The local [compatibility job](private/compatibil
 
 `Job.json` captures the effective recipe. `Verification.json` records calibration, join positions, loudness, true peak, mono loss and decoded PCM hashes. `Provenance.json` binds tools, source modules, assets and files. A wrong format or frame count, clipping, non-finite audio, excessive decode error, true peak above −3 dBTP or master mono loss exceeding 9 dB fails promotion. Technical success leaves listening review pending.
 
-The current speech path allows 2,000 nonblank lines within 64,000 transcript bytes and one take per line, capped at 64 MB each and 128 MB total. Unique takes are generated once, spooled to the render folder and read one at a time. Approved input bytes stay in memory. The next milestone should add collections, add whisper presentation with separate calibration, and verify resumable overnight renders. Listening approval and commercial clearance are separate decisions.
+The current speech path allows 2,000 nonblank lines within 64,000 transcript bytes and one take per line, capped at 64 MB each and 128 MB total. Unique takes are generated once, spooled to the render folder and read one at a time. Approved input bytes stay in memory. Each script stays within those limits; one voice may combine up to 16 scripts and 2,000 lines (see Build 4 below). Resumable overnight renders are not yet verified. Listening approval and commercial clearance are separate decisions.
+
+## Build 4 · Voices, presentation and layers
+
+Voice generation and presentation are separate. `nls/voices.py` turns text into verified, cached WAV takes (`tts/worker.py` in its own environment, no network). Those takes enter the same `Media.phrase` path as recordings. `nls/present.py` holds mode levels, the whisper-style treatment and panning. `nls/speech.py` schedules and measures.
+
+A schema 2 `content` object also accepts `mode` (`masked`, `audible`, `whisper-style`, `whisper`), `trim_db` (−24 to +12), `pan` (−1 to 1), `name`, and `more` (further approved scripts read by the same voice). `voice` may be `{"provider": "neural", "voice": "piper-cori"}`. `whisper` requires a recording voice marked `"whispered": true`. Top-level `layers` lists up to three additional voices in the same shape. Omitting the new fields gives the previous behaviour.
+
+**Whisper-style** replaces each short-time spectrum with seeded noise shaped by its cepstral envelope, keeping length and timing. It removes pitch; it does not model a real whisper, and `voiced_fraction` in the report is only a rough indicator.
+
+**Overlap rule.** Every occurrence is first calibrated alone. In time order, wherever the summed voices measure more than 0.1 dB above the loudest contributor's own ratio against the same background, contributors within 20 dB of it are lowered by the excess. Gains only fall. `Verification.json` records `pooled_db`, `overlap_trim_db`, `combined_db` and per-band measurements of the combined speech against the actual background. These are physical measurements, not evidence of perceptual masking.
+

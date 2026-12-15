@@ -15,19 +15,60 @@ Try **Heart Chakra → Nature**. Reduce Okanagan snowmelt by 3 dB and check Wind
 
 ## Speech
 
-Import UTF-8 text or enter one phrase per nonblank line. Review the text and confirm internal rights before approval. The supplied offline Flite SLT voice supports plain English with limited punctuation. For recordings, choose one approved PCM WAV per line in the displayed order. WAVs are limited to 64 MB per take and 128 MB combined. The engine verifies the PCM format at render time. Original takes and exact text stay with the local job. Save a preset to reopen the approved revision.
+The everyday workflow is four choices: **an approved script, a voice, a speech mode and Loop On / Off**. Everything else is under **Advanced Settings**.
 
-Affirmations loop by default. Speech starts at the chosen second and repeats the whole script for as many complete passes as fit before the closing fade. No phrase is cut and no partial pass is added, so a short quiet tail can remain. **Loop affirmations → Off** plays each line once.
+Write, import (UTF-8) or open a collection, then **Review & approve**. The approval binds the exact text. Changing the text removes it. Changing between synthetic voices keeps it. Lines are never cut, shortened or rewritten; a line a voice cannot read as written is refused with its line number.
 
-Voice and looping are on the Affirmations tab. The controls and readout below are under **Advanced Settings**, which starts collapsed. Schedule errors and a muted-speech warning stay visible either way.
+### Voices
 
-* **Gap between lines** (default 0.5 s, up to 60) and **gap between passes** (default 2 s, up to 600) set the silence between phrases.
-* **Playback order** follows the script. *Shuffled* reorders each pass and repeats identically for the same variation seed on the Nature tab.
-* The panel counts affirmations, repetitions, occurrences and the time between repetitions for the full recording, using the approved takes. Changing these settings never alters or re-approves the script.
-* A preview must be long enough for one complete pass.
-* Presets saved with a script before looping existed still play once until you turn looping on.
+Neural voices are optional and run offline on the CPU. Install them once:
 
-Each unique take is generated once and reused. Every occurrence is calibrated against the background at its own position. The trim is relative to a measured −24 dB active-speech target. Check the disclosure, isolated speech and band flags in Verification.json. Speech may be audible. Whisper modes, collections, timed or per-line scheduling and live DSP are outside this build.
+```powershell
+python -B tts/setup.py
+```
+
+| Voice | Engine | Line limit |
+| --- | --- | ---: |
+| Heart, Bella, Nicole (soft), Michael, Emma | Kokoro-82M | 300 characters |
+| Norman, Cori | Piper | 300 characters |
+| Flite SLT · basic (always available) | FFmpeg | 2,000 characters |
+| Your own recordings | one PCM WAV per line | 2,000 characters |
+
+Voices that are not installed are listed as such and cannot be chosen. Spell out numbers. Flite accepts only basic punctuation; neural voices also accept colons, semicolons, curly quotes and dashes. Listen before relying on a pronunciation. The **play button** beside the voice speaks a fixed neutral sentence, not your script. For recordings it plays your first approved take.
+
+Each neural take is made once and kept in `private/tts/cache`. Kokoro does not synthesize identically twice, so keep that folder if a later render must match an earlier one. Piper output is repeatable.
+
+### Speech modes
+
+| Mode | What you hear | Level against the background |
+| --- | --- | ---: |
+| Masked | Affirmations under the music, each occurrence calibrated to the sound at that moment | −24 dB |
+| Audible affirmations | Clear foreground speech, also suited to guided-meditation recordings | +6 dB |
+| Whisper-style | A **processed** breathy treatment of the chosen voice. It is not a genuine whisper | +3 dB |
+| True whisper | Your own recordings, which you declare as whispered when approving them | +3 dB |
+| Background only | No speech | none |
+
+The **Affirmations** fader trims the main voice from these levels. Masked calibration follows the local background. The other modes hold one level per take against the whole programme, so the voice does not pump with the music. No mode promises that words are or are not heard. There is no ultrasonic or other silent-speech processing.
+
+### Collections
+
+**Save collection** stores the workspace under a name, as a draft or as an approved version. Open it from **Saved collections…**. Approving an unchanged draft updates its collection. Saving again under an existing name points that name at the new text; earlier approved revisions stay on disk. Each collection is approved on its own.
+
+Under **Advanced Settings → Combine approved collections**, tick others to have the main voice read them after the workspace script, in the order ticked, as one list (up to 16 scripts and 2,000 lines).
+
+### Repetition and timing
+
+Affirmations loop by default: the whole list repeats for as many complete passes as fit before the closing fade, so a short quiet tail can remain. **Off** plays each line once. **Gap between lines** (default 0.5 s), **gap between passes** (default 2 s), start time and order are in Advanced Settings. *Shuffled* reorders each pass and repeats identically for the same variation seed on the Nature tab. A preview must be long enough for one complete pass.
+
+The readout counts lines, passes and occurrences for the full recording using the real takes. If more than 40 neural takes are still to be made, it says so and fills in after the first preview or render. A long script takes a while the first time: on the test machine (i5-12400F, CPU only) Kokoro needed about 0.4 seconds per second of speech, or two and a half minutes for 200 short lines. Later timing changes reuse the measurement.
+
+### Additional voices
+
+**Add a voice** (up to four voices) gives each its own collection, voice, mode, level, start, gaps, order, loop, stereo position, **M**ute and **S**olo. Where voices overlap they are turned down so the combined speech measures no louder against the background than the loudest of them alone. A voice 20 dB or more below that one is left as set. A masked voice under an audible one is covered by both the music and the other voice.
+
+Each render writes `Voice 1.wav`…, `Dry speech.wav`… (unprocessed reference), `Treated speech.wav` (whisper-style), exact transcripts and a disclosure naming every voice and mode. `Verification.json` records each occurrence. Read the disclosure before playing speech to anyone.
+
+Presets saved before voices existed keep Flite (or their recordings) and masked mode. Presets saved before looping existed still play once.
 
 ## Technical boundaries
 
@@ -35,6 +76,6 @@ The standard-library HTTP server binds IPv4 loopback. It checks Host, Origin and
 
 `studio/recipes.py` translates form settings into schema 2 and calls the existing validator. `studio/__main__.py` runs the engine in one worker thread. Optional context-local callbacks supply stage checkpoints, leaving CLI jobs on the same synthesis and export paths. `studio/library.py` reads the local manifests and reduces an FFmpeg decode to waveform peaks. The browser draws the landscape and player and plays the returned audio. It does no synthesis.
 
-`private/studio/recipes/` stores new versions and resolved jobs. `private/studio/scripts/` stores approved content. `renders/Preview-*/` and `renders/Studio-*/` store verified outputs and occupy disk until managed locally. These trees are ignored by Git. The seven chakra options and two hybrid variations retain the factory JSON under `presets/`. No commercial authorization or listening outcome is implied.
+`private/studio/recipes/` stores new versions and resolved jobs. `private/studio/scripts/` stores approved content and `private/studio/collections/` the named collections. `renders/Preview-*/` and `renders/Studio-*/` store verified outputs and occupy disk until managed locally. These trees are ignored by Git. The seven chakra options and two hybrid variations retain the factory JSON under `presets/`. No commercial authorization or listening outcome is implied.
 
 Run `python -B -m unittest discover -s tests -v` for the engine and server checks. See [the existing engine guide](ARCHITECTURE.md) for source rights, calibration and detailed limits.

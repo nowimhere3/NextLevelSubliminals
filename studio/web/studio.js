@@ -42,7 +42,7 @@ const time=t=>Math.floor((t||0)/60)+':'+String(Math.floor((t||0)%60)).padStart(2
 const db=v=>`${v>0?'+':''}${Number(v.toFixed(1))} dB`
 const fill=el=>el.style.setProperty('--v',((el.value-el.min)/(el.max-el.min)*100)+'%')
 let catalog,keys,chakras,s,records=[],current,tab='music',page='studio',bins=[],pending=false
-let script='',files=[],voice='flite',preview=15,filter='all',noticeTimer,rendering,revision=0
+let script='',files=[],takesApproved=false,collectionName='',preview=15,filter='all',noticeTimer,rendering,revision=0
 let loadedSettings=''
 let forecast={key:null},forecastTimer,advanced=false
 const idx=key=>keys.indexOf(key)>=7?0:keys.indexOf(key)
@@ -93,9 +93,11 @@ function changeRecipe(state){
   tab='music';navigate('studio');refresh()
 }
 function loadFactory(base){
-  if(s?.script&&!confirm('Load a speech-free factory preset? Save your current preset first to reopen its approval.'))return
-  if(s?.script){script='';files=[];voice='flite'}
-  changeRecipe(catalog.factory[base])
+  if((s?.script||s?.layers.length)&&!confirm('Load a speech-free factory preset? Save your current preset first to reopen its approval.'))return
+  if(s?.script){script='';files=[];takesApproved=false;collectionName=''}
+  // The chosen voice and speech mode carry over to the next preset.
+  const choice=s&&!['recording'].includes(s.voice)?{voice:s.voice,speechMode:s.speechMode==='whisper'?'masked':s.speechMode}:{}
+  changeRecipe({...catalog.factory[base],...choice})
   const suffix=base.startsWith('hybrid')?(base==='hybrid'?'Without pair':'With pair'):s.title
   const ref=records.find(r=>r.folder.endsWith(' - '+suffix)&&!r.speech)
   if(ref){loadTrack(ref);loadedSettings=JSON.stringify(s);changed()}
@@ -104,7 +106,7 @@ async function reopen(id){
   const next=await api('load',{id})
   if(script&&!s.script&&!confirm('Replace the current unapproved draft?'))return
   const source=next.script?await api('script',{id:next.script}):{text:'',voice:'flite'}
-  script=source.text;voice=source.voice;files=[]
+  script=source.text;takesApproved=source.voice==='recording';files=[];collectionName=''
   changeRecipe(next)
   message('Preset loaded. Generate a preview to hear these settings.')
 }
@@ -133,7 +135,7 @@ const busInfo={
   noise:['Coloured noise','noise','#b8b6d1','nature']
 }
 function mixer(){
-  const off={frequency:s.mode==='off',speech:!s.script,nature:!s.nature.length,noise:s.noise==='off'}
+  const off={frequency:s.mode==='off',speech:!speechBusOn(),nature:!s.nature.length,noise:s.noise==='off'}
   $('buses').innerHTML=Object.entries(busInfo).map(([k,[label,key,color]])=>{
     const muted=s.mute.includes(k)||(s.solo.length&&!s.solo.includes(k))
     const [min,max]=k==='frequency'?[-60,-12]:k==='speech'?[-24,12]:[-48,12]
@@ -187,73 +189,244 @@ function frequencies(){
   ${s.sweep?`<div class="fields gap">${num('Hold · seconds','hold',0,s.duration)}${num('Ramp · seconds','ramp',.01,s.duration)}${num('Final carrier · Hz','endCarrier',30,8000)}${beat?num('Final difference · Hz','endBeat',.05,40):''}</div>`:''}
   <p>${s.mode==='binaural'?'Use stereo headphones for separate left and right frequencies. ':''}Carrier values are absolute. The transition begins after the hold and stays at the final value.</p>`}`
 }
+const MODES={masked:'Masked · under the music',audible:'Audible affirmations','whisper-style':'Whisper-style · processed',whisper:'True whisper',background:'Background only'}
+const NOTICES={
+  masked:'Words may be audible. Review the transcript before playback.',
+  audible:'Affirmations are clearly audible over the music. Review the transcript before playback.',
+  'whisper-style':'A processed, breathy treatment. It is not a genuine whisper. Words are audible.',
+  whisper:'Plays your own takes, which you declared as genuinely whispered. Words are audible.',
+  background:'No affirmation speech will be rendered. Your script stays in the workspace.'
+}
+const speechBusOn=()=>s.speechMode!=='background'&&Boolean(s.script||s.layers.length)
+const defaultVoice=()=>catalog.voices.find(v=>v.id==='kokoro-af_heart'&&v.installed)?'kokoro-af_heart':'flite'
+const options=(entries,value)=>entries.map(([v,text,off])=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''} ${off?'disabled':''}>${esc(text)}</option>`).join('')
+function voiceOptions(value,recording){
+  const group=(label,engine)=>`<optgroup label="${label}">${options(catalog.voices.filter(v=>v.engine===engine).map(v=>[v.id,v.label+(v.installed?'':' (not installed)'),!v.installed]),value)}</optgroup>`
+  return group('Neural · Kokoro','kokoro')+group('Neural · Piper','piper')+group('Lightweight fallback','flite')+
+    (recording?`<optgroup label="Your own voice">${options([['recording','Recorded speech']],value)}</optgroup>`:'')
+}
+const modeOptions=(value,recorded,background=true)=>options(Object.entries(MODES).filter(([k])=>background||k!=='background')
+  .map(([k,text])=>k==='whisper'&&!recorded?[k,'True whisper · needs whispered takes',true]:[k,text]),value)
+const panText=v=>Math.abs(v)<.01?'Centre':`${v<0?'Left':'Right'} ${Math.round(Math.abs(v)*100)}%`
+const approvedCollections=()=>catalog.collections.filter(c=>c.script)
+function loopToggle(value,attribute){
+  return `<div><div class="miniTitle">Loop affirmations</div><div class="segmented">${[[true,'On'],[false,'Off']].map(([v,text])=>`<button ${attribute}="${v}" class="${value===v?'on':''}" aria-pressed="${value===v}">${text}</button>`).join('')}</div></div>`
+}
+function combineFields(){
+  const rows=approvedCollections().filter(c=>c.script!==s.script&&(s.voice!=='recording'||c.recording))
+  const unknown=s.more.filter(id=>!rows.some(c=>c.script===id))
+  return `<div class="miniTitle group">Combine approved collections</div>${rows.length||unknown.length?
+    `<div class="picks">${[...rows.map(c=>[c.script,`${c.name} · ${c.lines}`]),...unknown.map(id=>[id,'Earlier approved script'])]
+      .map(([id,text])=>`<label class="check"><input type="checkbox" data-more="${id}" ${s.more.includes(id)?'checked':''}>${esc(text)}</label>`).join('')}</div>
+    <p>Combined scripts join the main voice after the workspace script, in the order ticked. Each line keeps its exact approved wording.</p>`
+    :'<p>Save and approve another collection to combine it with this one.</p>'}`
+}
+function layerCard(layer,i){
+  const known=approvedCollections()
+  const scripts=known.map(c=>[c.script,`${c.name} · ${c.lines}`])
+  if(s.script&&!known.some(c=>c.script===s.script))scripts.unshift([s.script,'Workspace script'])
+  if(!scripts.some(([id])=>id===layer.script))scripts.push([layer.script,'Earlier approved script'])
+  const recorded=layer.voice==='recording'
+  const hasTakes=recorded||known.some(c=>c.script===layer.script&&c.recording)
+  const field=(label,key,min,max,step)=>`<label>${label}<input type="number" min="${min}" max="${max}" step="${step}" data-key="${key}" value="${layer[key]??''}" ${key==='passGap'&&!layer.loop?'disabled':''}></label>`
+  return `<div class="voiceCard" data-layer="${i}">
+  <div class="sectionTitle"><h3>Voice ${i+2}</h3><div class="row">
+    ${['mute','solo'].map(k=>`<button class="ms ${layer[k]?'on':''}" data-flag="${k}" aria-pressed="${layer[k]}" title="${k} voice ${i+2}" aria-label="${k} voice ${i+2}">${k[0].toUpperCase()}</button>`).join('')}
+    <button class="mini" data-hear>Hear voice</button><button class="mini" data-drop>Remove</button></div></div>
+  <div class="fields"><label>Collection<select data-key="script">${options(scripts,layer.script)}</select></label>
+    <label>Voice<select data-key="voice">${voiceOptions(layer.voice,hasTakes)}</select></label>
+    <label>Speech mode<select data-key="mode">${modeOptions(layer.mode,recorded,false)}</select></label>
+    ${loopToggle(layer.loop,'data-layer-loop')}
+    <label>Playback order<select data-key="order">${options([['sequential','Script order'],['shuffled','Shuffled · repeatable']],layer.order)}</select></label>
+    ${field('Starts · seconds','start',0,1800,'any')}${field('Gap between lines · s','lineGap',0,60,.1)}${field('Gap between passes · s','passGap',0,600,.5)}
+    <div class="slider"><label>Level<output>${db(layer.gain)}</output></label><input type="range" min="-24" max="12" step=".5" data-key="gain" value="${layer.gain}" aria-label="Voice ${i+2} level"></div>
+    <div class="slider"><label>Stereo position<output>${panText(layer.pan)}</output></label><input type="range" min="-1" max="1" step=".05" data-key="pan" value="${layer.pan}" aria-label="Voice ${i+2} stereo position"></div>
+  </div></div>`
+}
 function speech(){
+  const recorded=s.voice==='recording',background=s.speechMode==='background'
   return `<div class="sectionTitle"><h2>Affirmation script</h2><span id="approval">${s.script?'Approved · internal':'Draft · speech off'}</span></div>
-  <div class="row"><label class="ghost file">Import UTF-8 text<input id="import" type="file" accept=".txt,text/plain" hidden></label></div>
+  <div class="library"><select id="collection" aria-label="Saved collections"><option value="">Saved collections…</option>${options(catalog.collections.map(c=>[c.id,`${c.name} · ${c.lines} ${c.lines===1?'line':'lines'}${c.script?'':' · draft'}`]),'')}</select>
+    <label class="ghost file">Import text<input id="import" type="file" accept=".txt,text/plain" hidden></label><button class="ghost" id="keep">Save collection</button></div>
   <textarea id="script" spellcheck="false" aria-label="Exact script" placeholder="Enter one approved line per phrase."></textarea>
-  <div class="fields gap essentials"><label>Voice<select id="voice"><option value="flite">Offline Flite · SLT</option><option value="recording" ${voice==='recording'?'selected':''}>Recorded speech</option></select></label>
-  <div><div class="miniTitle">Loop affirmations</div><div class="segmented">${[[true,'On'],[false,'Off']].map(([v,text])=>`<button data-loop="${v}" class="${s.loop===v?'on':''}" aria-pressed="${s.loop===v}">${text}</button>`).join('')}</div></div></div>
-  ${voice==='recording'?`<p>Choose one PCM WAV per nonblank line, in order. Confirm the list before approval.</p><input type="file" id="takes" multiple accept=".wav"><p id="order">${files.map(f=>esc(f.name)).join(' · ')}</p>`:''}
+  <div class="fields gap essentials">
+    <div><label for="voice">Voice</label><div class="voicePick"><select id="voice" ${background?'disabled':''}>${voiceOptions(s.voice,true)}</select>
+      <button class="ghost" id="hear" title="Hear a short neutral sentence in this voice" aria-label="Hear this voice" ${background||recorded&&!(s.script&&takesApproved)?'disabled':''}>${icon('play')}</button></div></div>
+    <label>Speech mode<select data-set="speechMode">${modeOptions(s.speechMode,recorded)}</select></label>
+    ${loopToggle(s.loop,'data-loop')}</div>
+  ${recorded?`<p>Choose one PCM WAV per nonblank line, in order. Confirm the list before approval.</p><input type="file" id="takes" multiple accept=".wav"><p id="order">${files.map(f=>esc(f.name)).join(' · ')}</p>`:''}
   <p class="problem" id="outlookProblem" role="alert" hidden></p>
-  <p>Words may be audible. Review the transcript before playback.</p>
+  <p>${NOTICES[s.speechMode]}</p>
   <div class="actions"><button class="primary" id="approve">Review &amp; approve</button><button class="ghost" id="remove">Clear workspace</button></div>
   <details class="advanced" id="advanced" ${advanced?'open':''}><summary>${icon('tune')}Advanced Settings${icon('down')}</summary>
   <div class="fields">${num('Speech starts · seconds','speechStart',0,1800)}${select('Playback order','order',{sequential:'Script order',shuffled:'Shuffled · repeatable'})}
   <label>Gap between lines · s<input type="number" min="0" max="60" step="0.1" data-set="lineGap" value="${s.lineGap??''}"></label>
-  <label>Gap between passes · s<input type="number" min="0" max="600" step="0.5" data-set="passGap" value="${s.passGap??''}" ${s.loop?'':'disabled'}></label></div>
+  <label>Gap between passes · s<input type="number" min="0" max="600" step="0.5" data-set="passGap" value="${s.passGap??''}" ${s.loop?'':'disabled'}></label>
+  <div class="slider"><label>Stereo position<output>${panText(s.pan)}</output></label><input type="range" id="pan" min="-1" max="1" step=".05" value="${s.pan}" aria-label="Main voice stereo position"></div>
+  ${s.layers.length?`<div class="row flags"><label class="check"><input type="checkbox" data-main="voiceMute" ${s.voiceMute?'checked':''}>Mute main voice</label><label class="check"><input type="checkbox" data-main="voiceSolo" ${s.voiceSolo?'checked':''}>Solo main voice</label></div>`:''}</div>
+  ${combineFields()}
+  <div class="miniTitle group">Additional voices</div>
+  ${s.layers.map(layerCard).join('')}
+  <div class="actions tight"><button class="ghost" id="addVoice" ${s.layers.length>2||!(s.script||approvedCollections().length)?'disabled':''}>Add a voice</button></div>
   <dl class="stats" id="outlook"></dl><p id="outlookNote" aria-live="polite"></p>
-  <p>Looping repeats complete passes and never cuts an affirmation short. Each occurrence is measured against the background at that moment, and the speech fader trims its −24 dB target. Shuffled order follows the variation seed on the Nature tab.</p></details>`
+  <p>Looping repeats complete passes and never cuts an affirmation short. The speech fader trims the main voice from its mode level: masked −24 dB, audible +6 dB, whisper +3 dB against the background. Where voices overlap, they are turned down so that together they stay no louder than the loudest one alone. Shuffled order follows the variation seed on the Nature tab.</p></details>`
 }
 function outlook(){
-  const key=JSON.stringify([s.script,s.duration,s.loop,s.lineGap,s.passGap,s.order,s.speechStart])
+  const key=JSON.stringify([s.script,s.more,s.voice,s.speechMode,s.layers,s.duration,s.loop,s.lineGap,s.passGap,s.order,s.speechStart,s.voiceMute,s.voiceSolo,s.seed])
   if(forecast.key!==key){
     const mine=forecast={key}
     clearTimeout(forecastTimer)
-    if(s.script)forecastTimer=setTimeout(()=>api('schedule',{settings:s})
+    if(speechBusOn())forecastTimer=setTimeout(()=>api('schedule',{settings:s})
       .then(data=>mine.data=data,e=>mine.error=e.message).then(()=>forecast===mine&&showOutlook()),250)
   }
   showOutlook()
 }
 function showOutlook(){
   if(!$('outlook'))return
-  const data=s.script&&forecast.data
+  const on=speechBusOn(),data=on&&forecast.data
   const lines=data?data.lines:script.replace(/^\ufeff/,'').split(/\r\n|\r|\n/).filter(x=>x.trim()).length
   const every=data&&data.interval_s
-  const stats=[['Affirmations',lines],['Looping',s.loop?'On':'Off'],['Repetitions',data?data.passes+'×':'—'],
-    ['Occurrences',data?data.occurrences:'—'],['Repeats every',every?'≈ '+(every<90?Math.round(every)+' s':time(every)):'—']]
+  const stats=[['Affirmations',lines],['Looping',s.loop?'On':'Off'],['Repetitions',data&&data.passes?data.passes+'×':'—'],
+    ['Occurrences',data&&data.occurrences?data.occurrences:'—'],['Repeats every',every?'≈ '+(every<90?Math.round(every)+' s':time(every)):'—']]
   $('outlook').innerHTML=stats.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')
   const muted=s.mute.includes('speech')||s.solo.length&&!s.solo.includes('speech')
-  const problem=s.script?[muted&&'Affirmations are muted in the mixer.',forecast.error].filter(Boolean).join(' '):''
+  const problem=on?[muted&&'Affirmations are muted in the mixer.',forecast.error].filter(Boolean).join(' '):''
   const alert=$('outlookProblem')
   if(alert.textContent!==problem)alert.textContent=problem
   alert.hidden=!problem
-  $('outlookNote').textContent=!s.script?'Approve the script to calculate its schedule. Repetition settings never change the approved text.'
+  $('outlookNote').textContent=s.speechMode==='background'?'Background only: no voice is scheduled.'
+    :!on?'Approve the script to calculate its schedule. Repetition settings never change the approved text.'
     :forecast.error?'No schedule for these settings.'
     :!data?'Calculating from the approved takes…'
-    :`In the ${time(s.duration)} recording, speech runs from ${time(data.first_s)} to ${time(data.last_s)}. Previews render its opening only.`
+    :data.pending?`${data.pending} new voice takes are made on the first preview or render. The schedule appears after that.`
+    :`In the ${time(s.duration)} recording, speech runs from ${time(data.first_s)} to ${time(data.last_s)}${data.voices>1?` across ${data.voices} voices. Repetitions describe the main voice`:''}. Previews render its opening only.`
 }
 const asData=f=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(f)})
+const sample=new Audio()
+async function hear(button,voice,mode,id){
+  button.disabled=true
+  try{
+    const query=new URLSearchParams({voice,mode:mode==='background'?'masked':mode})
+    if(id)query.set('script',id)
+    const r=await fetch('/audition?'+query)
+    if(!r.ok)throw Error((await r.json()).error||'That voice is unavailable')
+    audio.pause();sample.pause()
+    if(sample.src)URL.revokeObjectURL(sample.src)
+    sample.src=URL.createObjectURL(await r.blob());sample.volume=audio.volume;sample.muted=audio.muted
+    await sample.play()
+  }catch(e){handle(e)}
+  button.disabled=false
+}
+audio.addEventListener('play',()=>sample.pause())
+function useScript(id){
+  s.script=id;s.mute=s.mute.filter(k=>k!=='speech');s.solo=[]
+}
+function dropRecordedVoice(){
+  if(s.voice==='recording'&&!takesApproved)s.voice=defaultVoice()
+  if(s.voice!=='recording'&&s.speechMode==='whisper')s.speechMode='masked'
+}
 function bindSpeech(){
   function invalidate(){
-    s.script=null;$('approval').textContent='Draft · speech off';mixer();changed()
+    s.script=null;s.more=[];takesApproved=false;$('approval').textContent='Draft · speech off';mixer();changed()
+    if(s.voice==='recording')$('hear').disabled=true
   }
   $('script').value=script
   $('script').oninput=e=>{script=e.target.value;invalidate()}
   $('import').onchange=async e=>{
     const f=e.target.files[0];if(!f)return
     if(f.size>64000)return message('Script must be 64,000 bytes or less',true)
-    script=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer())
-    $('script').value=script;invalidate()
+    try{script=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer())}
+    catch{return message('That file is not UTF-8 text.',true)}
+    collectionName=f.name.replace(/\.txt$/i,'').slice(0,80)
+    invalidate();controls()
   }
-  $('voice').onchange=e=>{voice=e.target.value;files=[];invalidate();controls()}
+  $('collection').onchange=async e=>{
+    const id=e.target.value;if(!id)return
+    if(script.trim()&&!s.script&&!confirm('Replace the current unapproved draft?'))return controls()
+    const item=await api('collections/load',{id})
+    script=item.text;files=[];collectionName=item.name;takesApproved=item.recording;s.more=[]
+    if(item.script){useScript(item.script);if(item.recording)s.voice='recording'}else s.script=null
+    dropRecordedVoice();mixer();controls();changed()
+    message(item.script?'Opened approved collection · '+item.name:'Opened draft · '+item.name+'. Review and approve it to include speech.')
+  }
+  $('keep').onclick=()=>{
+    if(!script.trim())return message('Write or import a script before saving it.',true)
+    dialog(`<h2>Save collection</h2><p>${s.script?'Saves this approved version under a name.':'Saves this draft. It stays silent until you approve it.'} Approved versions are never edited in place.</p>
+      <label>Collection name<input type="text" id="newName" maxlength="80" value="${esc(collectionName)}"></label>
+      <button class="primary" id="store">Save collection</button><p id="saveError"></p>`)
+    $('newName').select()
+    $('store').onclick=async()=>{
+      const name=$('newName').value.trim()
+      if(name!==collectionName&&catalog.collections.some(c=>c.name===name)&&!confirm(`Point “${name}” at this text instead?`))return
+      $('store').disabled=true
+      try{
+        const result=await api('collections/save',{name,script:s.script,text:s.script?null:script})
+        catalog.collections=result.collections;collectionName=name;$('modal').close();controls();message('Collection saved · '+name)
+      }catch(e){$('saveError').textContent=e.message;$('store').disabled=false}
+    }
+  }
+  $('voice').onchange=e=>{
+    const wasRecording=s.voice==='recording'
+    s.voice=e.target.value;files=[]
+    // The approval covers the exact text, so synthetic voices can be swapped freely.
+    if(s.voice==='recording'&&!takesApproved){s.script=null;s.more=[]}
+    if(wasRecording!==(s.voice==='recording'))s.more=[]
+    if(s.voice!=='recording'&&s.speechMode==='whisper')s.speechMode='masked'
+    mixer();controls();changed()
+  }
+  $('hear').onclick=e=>hear(e.currentTarget,s.voice,s.speechMode,s.voice==='recording'?s.script:null)
   if($('takes'))$('takes').onchange=e=>{
     files=[...e.target.files];$('order').textContent=files.map(f=>f.name).join(' · ');invalidate()
   }
-  $('remove').onclick=()=>{if(!script||confirm('Clear the current workspace? Saved versions stay private.')){script='';files=[];invalidate();controls()}}
+  $('remove').onclick=()=>{
+    if(script&&!confirm('Clear the current workspace? Saved versions stay private.'))return
+    script='';files=[];collectionName='';invalidate();dropRecordedVoice();controls()
+  }
+  $('pan').oninput=e=>{s.pan=+e.target.value;fill(e.target);e.target.parentNode.querySelector('output').value=panText(s.pan);changed()}
+  fill($('pan'))
+  all('[data-main]').forEach(el=>el.onchange=()=>{s[el.dataset.main]=el.checked;changed()})
+  all('[data-more]').forEach(el=>el.onchange=()=>{
+    const id=el.dataset.more
+    s.more=el.checked?[...s.more,id]:s.more.filter(x=>x!==id);changed()
+  })
+  $('addVoice').onclick=()=>{
+    const first=s.script||approvedCollections()[0].script
+    const other=catalog.voices.find(v=>v.installed&&v.id!==s.voice&&!s.layers.some(l=>l.voice===v.id))
+    s.layers.push({script:first,more:[],voice:other?other.id:'flite',mode:'masked',gain:0,pan:s.layers.length%2?.4:-.4,
+      loop:s.loop,lineGap:s.lineGap,passGap:s.passGap,order:s.order,start:s.speechStart,mute:false,solo:false})
+    mixer();controls();changed()
+  }
+  all('.voiceCard').forEach(card=>{
+    const i=+card.dataset.layer,layer=s.layers[i]
+    card.querySelectorAll('[data-key]').forEach(el=>{
+      const key=el.dataset.key
+      if(el.type==='range'){
+        fill(el)
+        el.oninput=()=>{layer[key]=+el.value;fill(el);el.parentNode.querySelector('output').value=key==='pan'?panText(layer[key]):db(layer[key]);changed()}
+      }else el.onchange=()=>{
+        layer[key]=el.type==='number'?(el.value===''?null:Number(el.value)):el.value
+        if(key==='script'){layer.more=[];if(layer.voice==='recording'&&!approvedCollections().some(c=>c.script===layer.script&&c.recording))layer.voice='flite'}
+        if(layer.voice!=='recording'&&layer.mode==='whisper')layer.mode='masked'
+        if(key==='script'||key==='voice')controls()
+        changed()
+      }
+    })
+    card.querySelectorAll('[data-layer-loop]').forEach(b=>b.onclick=()=>{layer.loop=b.dataset.layerLoop==='true';controls();changed()})
+    card.querySelectorAll('[data-flag]').forEach(b=>b.onclick=()=>{const k=b.dataset.flag;layer[k]=!layer[k];controls();changed()})
+    card.querySelector('[data-hear]').onclick=e=>hear(e.currentTarget,layer.voice,layer.mode,layer.voice==='recording'?layer.script:null)
+    card.querySelector('[data-drop]').onclick=()=>{
+      s.layers.splice(i,1)
+      if(!s.layers.length){s.voiceMute=false;s.voiceSolo=false}
+      mixer();controls();changed()
+    }
+  })
   $('approve').onclick=()=>{
+    const recorded=s.voice==='recording'
     if(!script.trim())return message('Enter or import the exact script first.',true)
-    if(voice==='recording'&&(!files.length||files.some(f=>f.size>64000000)||files.reduce((a,f)=>a+f.size,0)>128000000))return message('Select PCM WAV files up to 64 MB each and 128 MB total.',true)
-    dialog(`<h2>Review exact script</h2><pre>${esc(script)}</pre><p>${voice==='flite'?'Internal Flite voice':files.map(f=>esc(f.name)).join(' · ')}</p>
+    if(recorded&&(!files.length||files.some(f=>f.size>64000000)||files.reduce((a,f)=>a+f.size,0)>128000000))return message('Select PCM WAV files up to 64 MB each and 128 MB total.',true)
+    const voiceName=recorded?files.map(f=>esc(f.name)).join(' · '):'Offline synthetic voices. You can change the voice later without changing this text.'
+    dialog(`<h2>Review exact script</h2><pre></pre><p>${voiceName}</p>
+      ${recorded?'<label class="check"><input type="checkbox" id="whispered">These recordings are genuinely whispered.</label>':''}
       <label class="check"><input type="checkbox" id="confirmed">I approve this text and have rights for internal use of the selected voice or recordings.</label>
       <button class="primary" id="confirmText">Approve &amp; include</button><p id="approvalError"></p>`)
     $('dialogContent').querySelector('pre').textContent=script
@@ -261,9 +434,13 @@ function bindSpeech(){
       if(!$('confirmed').checked){$('approvalError').textContent='Confirm internal approval first.';return}
       $('confirmText').disabled=true
       try{
-        const a=await api('approve',{text:script,confirmed:true,takes:await Promise.all(files.map(asData))})
-        s.script=a.id;s.mute=s.mute.filter(k=>k!=='speech');s.solo=[]
-        $('modal').close();mixer();controls();changed();message('Approved locally. Save a preset to reopen this version.')
+        const whispered=recorded&&$('whispered').checked
+        const a=await api('approve',{text:script,confirmed:true,takes:recorded?await Promise.all(files.map(asData)):[],whispered})
+        useScript(a.id);takesApproved=recorded;s.more=[]
+        const draft=catalog.collections.find(c=>c.name===collectionName&&!c.script)
+        if(draft&&(await api('collections/load',{id:draft.id})).text===script)
+          catalog.collections=(await api('collections/save',{name:collectionName,script:a.id})).collections
+        $('modal').close();mixer();controls();changed();message('Approved locally. Save a preset or collection to reopen this version.')
       }catch(e){$('approvalError').textContent=e.message;$('confirmText').disabled=false}
     }
   }
@@ -281,6 +458,7 @@ function controls(){
       if(el.type==='range'){
         fill(el);el.parentNode.querySelector('output').value=Math.round(v*100)+'%'
       }
+      if(key==='speechMode'){mixer();controls();changed();return}
       if(key==='mode'){
         if(v==='solfeggio'){s.carrier=528;s.sweep=false}
         controls()
@@ -413,7 +591,7 @@ audio.ontimeupdate=()=>{$('pos').textContent=time(audio.currentTime);$('seek').v
 audio.onerror=()=>message('Playback failed. Check the file in its output folder or use Chrome or Edge.',true)
 $('seek').oninput=e=>{if(audio.readyState)audio.currentTime=+e.target.value}
 $('track').onchange=()=>{
-  if($('track').value==='Dry speech.wav'&&+$('volume').value>25){
+  if(/^(Dry|Treated) speech/.test($('track').value)&&+$('volume').value>25){
     $('volume').value=25;volume();message('Playback volume lowered for the louder dry reference.')
   }
   switchStem()
@@ -435,7 +613,7 @@ function lock(active){
 }
 async function start(isPreview){
   if(pending)return
-  if(script&&!s.script&&!confirm('This script is unapproved. Continue with background only?'))return
+  if(script&&!s.script&&s.speechMode!=='background'&&!confirm('This script is unapproved. Continue without it?'))return
   lock(true)
   $('status').textContent='Preparing recipe…'
   try{
@@ -464,6 +642,8 @@ async function poll(){
     return setTimeout(poll,500)
   }
   const snapshot=rendering;rendering=null;lock(false)
+  forecast={key:null}
+  if(tab==='speech')outlook()
   if(job.status==='error')return message(job.error,true)
   if(job.status==='cancelled')return message('Cancelled. No output published.')
   if(job.status==='done'){
@@ -483,6 +663,7 @@ $('help').onclick=()=>dialog(`<h2>Using NextLevel Studio</h2>
 <p>Make adjustments, then use Preview. Changes are rendered offline. Select a shorter preview to hear just the opening. Set a longer preview if your script will not fit.</p>
 <p>M mutes a layer. S solos enabled layers together. Resonance and instruments share the music bus. Noise and field recordings share the nature bus. The faders set relative balance before common loudness matching. Playback volume is independent.</p>
 <p>Save a preset to keep your settings. Render audio creates a verified local master. Choose a stem below the player title to inspect it. Reduce playback volume before switching to dry speech.</p>
+<p>Affirmations: write or open a collection, approve it, then choose a voice and a speech mode. The play button beside the voice speaks a neutral sentence, not your script. Masked speech sits under the music; audible mode is for clear affirmations. Whisper-style is processed speech. True whisper uses only recordings you declare as whispered. Extra voices and combined collections are under Advanced Settings.</p>
 <p>Begin at low volume. Chakra associations are musical conventions. Technical verification cannot determine comfort or whether every listener will hear the speech.</p>`)
 async function init(){
   const [data,list,status]=await Promise.all([api('catalog'),api('library'),api('status')])

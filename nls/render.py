@@ -108,7 +108,7 @@ def render(job):
         if job.config["stems"]:
             tracks += 6
         if job.lines:
-            tracks += 4
+            tracks += 4+3*len(job.layers)
         required += tracks*job.config["duration_s"]*48000*8
     if shutil.disk_usage(parent).free < required:
         raise ValueError("Insufficient disk space for staged render")

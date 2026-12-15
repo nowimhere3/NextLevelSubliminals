@@ -92,7 +92,7 @@ label,.miniTitle{font-size:12.5px;font-weight:500;color:#b2b1c4;display:block}
 input:not([type=checkbox],[type=range],[type=file]),select,textarea{display:block;background:#101019;border:1px solid #333341;color:#eeeef8;font:14px "Segoe UI",sans-serif;border-radius:9px;width:100%;padding:0 11px;height:39px;margin-top:7px;outline-offset:0}
 select:hover,input:hover{border-color:#555268}
 textarea{resize:vertical;min-height:148px;padding:13px;line-height:1.6}
-.file{display:flex;align-items:center;cursor:pointer;margin-bottom:12px}
+.file{display:flex;align-items:center;cursor:pointer}
 #approval{font-size:12px;color:var(--accent)}
 #order,.listItem p{overflow-wrap:anywhere}
 #dialogContent p:empty{display:none}
@@ -114,7 +114,24 @@ textarea{resize:vertical;min-height:148px;padding:13px;line-height:1.6}
 .stats dt{font-size:11.5px;color:var(--dim)}
 .stats dd{margin:3px 0 0;font-size:17px;font-weight:600;color:#deceff;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #controls .problem{color:#ffabae}
-.essentials{grid-template-columns:repeat(2,minmax(0,1fr))}
+.essentials{grid-template-columns:minmax(0,1.35fr) minmax(0,1.25fr) minmax(0,.8fr);align-items:end}
+.library{display:flex;gap:9px;margin-bottom:11px;align-items:center}
+.library select{margin:0;flex:1;min-width:0}
+.library .ghost{min-height:39px;font-size:13px;margin:0;white-space:nowrap}
+.voicePick{display:flex;gap:7px;align-items:flex-end}
+.voicePick select{flex:1;min-width:0}
+.voicePick button{min-height:39px;width:39px;padding:0;flex:none}
+.group{margin-top:17px}
+.picks{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:9px}
+.picks .check{margin:0}
+.flags{gap:18px;align-self:end;min-height:39px}
+.voiceCard{border:1px solid #30303d;border-radius:10px;padding:13px;margin-top:10px;background:#15151e}
+.voiceCard h3{font-size:14px;font-weight:600}
+.voiceCard .sectionTitle{margin-bottom:11px;flex-wrap:wrap}
+.voiceCard .mini{margin-left:9px}
+.voiceCard .fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+.actions.tight{margin-top:11px}
+.advanced>.voiceCard,.advanced>.picks,.advanced>.group,.advanced>.actions{margin-left:14px;margin-right:14px}
 .advanced{margin-top:18px;border:1px solid #30303d;border-radius:11px;background:#12121a}
 .advanced summary{display:flex;align-items:center;gap:9px;padding:12px 14px;font-weight:550;list-style:none;border-radius:11px}
 .advanced summary::-webkit-details-marker{display:none}
@@ -191,7 +208,7 @@ dialog pre{background:#11111b;padding:13px;white-space:pre-wrap;overflow-wrap:an
 @media(max-width:1150px){main,.transport,.top{width:95%}#studio{gap:16px}#chakras{gap:6px}.chakra{font-size:12px}.tabs{gap:12px;padding:0 16px}.tabs button{font-size:13px;gap:6px}.fields{gap:13px}.brand{font-size:19px}.engine{gap:10px}#help{padding-left:12px}.output input{width:60px}.buttons{gap:10px}}
 @media(max-width:950px){#studio{display:block}.desk{margin-bottom:16px}aside{grid-template-columns:1.3fr 1fr;align-items:start}.engine #connection{font-size:0}nav{gap:2px;left:58%}nav button{padding:9px}.exportFields{grid-template-columns:1fr}.output input,#folder{display:none}.top{height:64px}.tabs{justify-content:space-between}.hero{min-height:225px}}
 @media(max-width:680px){
-:root{--foot:116px;--space:13px}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.top{height:100px;align-items:flex-start;padding-top:11px}nav{bottom:4px;left:50%;width:100%;justify-content:center}.engine{padding-top:7px}.brand{font-size:18px}.brand svg{width:30px}.engine #connection{font-size:11px}
+:root{--foot:116px;--space:13px}.essentials{grid-template-columns:1fr 1fr}.essentials>div:first-child{grid-column:1/-1}.library{flex-wrap:wrap}.library select{flex-basis:100%}.voiceCard .fields{grid-template-columns:1fr 1fr}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.top{height:100px;align-items:flex-start;padding-top:11px}nav{bottom:4px;left:50%;width:100%;justify-content:center}.engine{padding-top:7px}.brand{font-size:18px}.brand svg{width:30px}.engine #connection{font-size:11px}
 main{padding-top:14px}.hero{min-height:230px}#scene{width:150%;left:-35%}.story{padding:21px 15px}#description{max-width:68%;font-size:13px}#chakraName{font-size:10px;letter-spacing:1.4px}.hero h1{font-size:37px;max-width:92%}.actions{gap:7px;font-size:13px}.ghost{padding:0 11px}.chakra{gap:3px;font-size:11px;padding:10px 0}.chakra span{white-space:normal}.chakra>svg{width:30px}
 #chakras{grid-template-columns:repeat(4,1fr)}.tabs{gap:3px;padding:0 7px}.tabs button{font-size:11.5px;flex-direction:column;gap:5px;height:61px}.fields{grid-template-columns:1fr 1fr}#controls,.mixer,.export{padding:16px}aside{grid-template-columns:1fr}.exportFields{grid-template-columns:1fr 1fr}.level{grid-template-columns:1.3fr 1fr 46px;gap:7px}.level .check{font-size:12px}.level .check i{display:none}
 .transport{display:grid;grid-template-columns:1fr auto auto;gap:3px 10px;padding:10px 2px}.track{width:100%;gap:8px;min-width:0}.track strong{font-size:13px}#cover{height:35px;width:35px}.timeline{grid-column:1/-1;grid-row:2}.buttons{gap:8px}#play{width:37px;height:37px}.output input{display:block;width:43px}.output{gap:7px}.timeline #waveWrap{height:41px}.listItem,.sectionTitle{flex-wrap:wrap;gap:10px}.listItem{padding:14px}.listItem>div:first-of-type{min-width:65%}#notice{width:90vw}#status{font-size:12px;gap:8px}progress{width:45px}#browser h1{font-size:34px}

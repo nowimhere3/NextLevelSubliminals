@@ -19,6 +19,30 @@ Leave the server running while you work. Ctrl+C in its terminal stops it. Add `-
 
 The [studio guide](STUDIO.md) covers audio controls, privacy and limitations. [Desktop screenshot](renders/Build3/Studio.png) · [Presets](renders/Build3/Presets.png) · [Library](renders/Build3/Library.png)
 
+## Build 4 · Voices and affirmations
+
+The studio adds offline neural voices (Kokoro and Piper), audible and whisper-style modes, named collections and up to four voice layers. Flite remains the fallback and everything from Build 3 still works without the extra download.
+
+```powershell
+python -B tts/setup.py          # once; about 530 MB of verified downloads
+python -B -m studio
+```
+
+See the [studio guide](STUDIO.md#speech) and the [voice licensing record](tts/LICENSES.md).
+
+### Voices on another computer
+
+Synthesis needs only the `tts/` folder, Python 3.12 or newer and one download:
+
+```bash
+python3 tts/setup.py
+private/tts/venv/bin/python -I tts/worker.py --say kokoro-af_heart "A neutral test sentence." test.wav
+```
+
+(On Windows the interpreter is `private\tts\venv\Scripts\python.exe`.) Copy `private/tts/downloads` from a machine that ran `tts/setup.py --keep-downloads` to install without a network. Copy `private/tts/cache` to reuse the exact same takes.
+
+The **full render engine is pinned to specific Windows FFmpeg binaries** (`nls/media.py`), so it does not run on Linux yet. The voice scripts are written to be portable but have only been run on Windows. A cloud machine can synthesize WAVs and hand them to this engine as approved recordings.
+
 ## Build 2 quick start
 
 Use the project root in PowerShell. The tested stack is Python 3.14.2, NumPy 2.5.4 and Gyan FFmpeg/FFprobe 9.0.2 full on PATH. The renderer checks the binary hashes in `nls/media.py`. Revalidate the fixtures before updating either pin.

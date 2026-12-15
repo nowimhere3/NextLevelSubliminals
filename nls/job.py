@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import voices
+
 ROOT = Path(__file__).resolve().parents[1]
 PRIVATE = ROOT / "private"
 RENDERS = ROOT / "renders"
@@ -87,7 +89,9 @@ def fields(obj, names):
 
 
 def approved_recordings(voice, lines, folder):
-    fields(voice, "provider takes")
+    fields(voice, "provider takes whispered" if "whispered" in voice else "provider takes")
+    if "whispered" in voice and type(voice["whispered"]) is not bool:
+        raise ValueError("whispered must be boolean")
     takes = voice["takes"]
     if not isinstance(takes, list) or len(takes) != len(lines):
         raise ValueError("One approved WAV is required per line")
@@ -156,6 +160,11 @@ def read_voice(config, folder, limit):
         raise ValueError("Missing voice source")
     if voice.get("provider") == "recording":
         recordings = approved_recordings(voice, lines, folder)
+    elif voice.get("provider") == "neural":
+        fields(voice, "provider voice")
+        voices.require(voice["voice"])
+        voices.check_text(lines, voice["voice"])
+        recordings = []
     else:
         if voice != {"provider": "flite", "voice": "slt", "rights_id": "flite-slt-internal"}:
             raise ValueError("Unsupported or unauthorized voice")

@@ -14,7 +14,8 @@ from nls.media import TOOLS, file_hash
 from nls.speech import TIMING
 
 TRACKS = ("Master.wav", "Master.flac", "Music.wav", "Nature.wav", "Frequency.wav",
-          "Speech.wav", "Background.wav", "Masked speech.wav", "Dry speech.wav")
+          "Speech.wav", "Background.wav", "Masked speech.wav", "Dry speech.wav", "Treated speech.wav",
+          *(f"{kind} {n}.wav" for n in (1, 2, 3, 4) for kind in ("Voice", "Dry speech", "Treated speech")))
 
 
 def identifier(name):
@@ -84,10 +85,20 @@ def details(key):
     path, info = lookup(key)
     job = read(path, "Job.json")
     cfg = job.get("job", job)
-    content = cfg.pop("content", None)
-    if content:
-        cfg["content"] = {k: content[k] for k in (*TIMING, "trim_db", "approved_sha256") if k in content}
-        cfg["content"]["provider"] = content["voice"]["provider"]
+    def public(voice):
+        """Settings of one voice without private folder names or take records."""
+        item = {k: voice[k] for k in (*TIMING, "mode", "pan", "trim_db", "approved_sha256") if k in voice}
+        item["provider"] = voice["voice"]["provider"]
+        if item["provider"] == "neural":
+            item["voice"] = voice["voice"]["voice"]
+        if voice.get("more"):
+            item["combined_sha256"] = [x["approved_sha256"] for x in voice["more"]]
+        return item
+
+    if cfg.get("content"):
+        cfg["content"] = public(cfg["content"])
+    if cfg.get("layers"):
+        cfg["layers"] = [public(x) for x in cfg["layers"]]
     notice = ""
     if info["speech"]:
         notice = local_path(path, "Listener disclosure.txt").read_text(encoding="utf-8-sig")

@@ -16,6 +16,7 @@ from .media import Media, file_hash, raw_input
 from .nature import nature_bus
 from .pitch import Frequency, RATE, ease
 from .render import write_json
+from .voices import CATALOG
 from .progress import report as checkpoint
 
 
@@ -142,7 +143,8 @@ def encode(media, path, output, gain, frames):
 def produce_scene(job, stage):
     started = time.monotonic()
     config = job.config
-    media = Media(stage, bool(job.lines and not job.recordings), max(90, config["duration_s"]//5))
+    needs_flite = any(voice["provider"] == "flite" for layer in job.layers for _, voice, _ in layer.items)
+    media = Media(stage, needs_flite, max(90, config["duration_s"]//5))
     qa = {"listening_review": "pending"}
     frames = config["duration_s"]*RATE
     bed, stems = background(media, job, qa)
@@ -152,8 +154,8 @@ def produce_scene(job, stage):
     if job.lines:
         checkpoint("Calibrating speech")
         from .speech import place_speech
-        mix, speech = place_speech(media, job, bed, qa)
-        stems["speech"] = speech
+        mix, speech, voices = place_speech(media, job, bed, qa)
+        stems.update(voices, speech=speech)
     levels = meter(media, mix) if mix != bed else reference
     qa["pre_master"] = levels
     gain_db = min(-24-levels["lufs_i"], -3.2-levels["dbtp"])
@@ -183,6 +185,10 @@ def produce_scene(job, stage):
     write_json(stage, "Provenance.json", {
         "engine": "2.0", "tools": media.tools, "use": "internal listening",
         "nature": job.assets, "added_speech": bool(job.lines),
+        "voices": [{"voice": name, "engine": "sherpa-onnx", "license":
+                    CATALOG["models"][CATALOG["voices"][name]["model"]]["license"]}
+                   for name in sorted({v["voice"] for x in job.layers for _, v, _ in x.items
+                                       if v["provider"] == "neural"})],
         "source_sha256": {p.name: file_hash(p) for p in sorted(Path(__file__).parent.glob("*.py"))},
         "sha256": {p.name: file_hash(p) for p in sorted(stage.iterdir())},
     })
