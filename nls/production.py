@@ -20,12 +20,15 @@ from .voices import CATALOG
 from .progress import report as checkpoint
 
 
-def meter(media, path, scale=None):
+def loudness_filter(scale=None):
     graph = "ebur128=peak=true:framelog=verbose"
     if scale is not None:
         graph = f"pan=stereo|c0={scale[0]:.12f}*c0|c1={scale[1]:.12f}*c1," + graph
-    result = media.ff(*raw_input(2, path.name), "-af", graph, "-f", "null", "-", log="info")
-    summary = result.stderr.decode(errors="replace").split("Summary:")[-1]
+    return graph
+
+
+def loudness(log):
+    summary = log.decode(errors="replace").split("Summary:")[-1]
     values = re.findall(r"(?:\bI:|Peak:)\s+([+-]?\d+(?:\.\d+)?)", summary)
     if len(values) != 2:
         raise ValueError("Could not measure loudness and peak")
@@ -33,6 +36,12 @@ def meter(media, path, scale=None):
     if integrated <= -69 or not math.isfinite(peak):
         raise ValueError("Unmeasurable signal")
     return {"lufs_i": integrated, "dbtp": peak}
+
+
+def meter(media, path, scale=None):
+    result = media.ff(*raw_input(2, path.name), "-af", loudness_filter(scale),
+                      "-f", "null", "-", log="info")
+    return loudness(result.stderr)
 
 
 def bus_scales(media, config, buses):
@@ -43,6 +52,25 @@ def bus_scales(media, config, buses):
         trim = config[name+"_gain_db"]
         scales[name] = balance*amplitude(-24 + relative + trim - level)
     return scales
+
+
+def bed_block(inputs, scales, frequencies, start, count, duration):
+    """Balance, fade and sum one block of the bed. Returns it with its isolated layers."""
+    at_edge = start < 3.2*RATE or start+count > (duration-5.1)*RATE
+    if at_edge or frequencies:
+        t = np.arange(start, start+count)/RATE
+    if at_edge:
+        fade = ease(t/min(3.2, duration/3))*ease((duration-t)/min(5.1, duration/3))
+    layers = {name: block*scales[name] for name, block in inputs.items()}
+    if frequencies:
+        layers["frequency"] = sum(f.samples(t) for f in frequencies)*amplitude(-24)
+    total = np.zeros((count, 2), "f")
+    for name, layer in layers.items():
+        layers[name] = (layer*fade[:, None] if at_edge else layer).astype("<f4")
+        total += layers[name]
+    if not np.isfinite(total).all():
+        raise ValueError("Invalid background samples")
+    return total, layers
 
 
 def background(media, job, qa):
@@ -71,25 +99,58 @@ def background(media, job, qa):
         for start in range(0, frames, BLOCK):
             checkpoint("Mixing the background", start, frames)
             count = min(BLOCK, frames-start)
-            t = np.arange(start, start+count)/RATE
-            fade = ease(t/min(3.2, duration/3))*ease((duration-t)/min(5.1, duration/3))
-            layers = {}
-            for name, stream in inputs.items():
-                layers[name] = read(stream, count)*scales[name]
-            if frequencies:
-                layers["frequency"] = sum(f.samples(t) for f in frequencies)*amplitude(-24)
-            total = np.zeros((count, 2), "f")
-            for name, layer in layers.items():
-                samples = (layer*fade[:, None]).astype("<f4")
-                if name in stems:
-                    samples.tofile(stems[name])
-                total += samples
-            if not np.isfinite(total).all():
-                raise ValueError("Invalid background samples")
+            blocks = {name: read(stream, count) for name, stream in inputs.items()}
+            total, layers = bed_block(blocks, scales, frequencies, start, count, duration)
+            for name in stems:
+                layers[name].tofile(stems[name])
             total.tofile(output)
     for path, _ in buses.values():
         path.unlink()
     return bed, {name: media.folder/(name+"-stem.f32") for name in stems}
+
+
+class Inspector:
+    """Accumulate the facts a decoded deliverable must satisfy, block by block."""
+
+    def __init__(self):
+        self.powers = np.zeros(2)
+        self.cross = 0.
+        self.peak = self.error = 0.
+        self.frames = 0
+        self.pcm = hashlib.sha256()
+
+    def add(self, data, expected):
+        if not np.isfinite(data).all():
+            raise ValueError("Non-finite samples")
+        self.peak = max(self.peak, float(np.max(np.abs(data))))
+        self.error = max(self.error, float(np.max(np.abs(data-expected))))
+        self.powers += energy(data)
+        self.cross += np.sum(data[:, 0]*data[:, 1], dtype=float)
+        self.frames += len(data)
+        packed = (data*2**23).astype("<i4").view("u1").reshape(-1, 4)
+        self.pcm.update(packed[:, :3].tobytes())
+
+    def report(self, name, master, frames, bits):
+        powers, peak, error = self.powers, self.peak, self.error
+        # A hard-panned isolated stem can legitimately contain an empty channel.
+        silent = max(powers) <= 0 or (master and min(powers) <= 0)
+        if self.frames != frames:
+            raise ValueError(f"Wrong number of frames in {name}")
+        if peak >= 1-2**-23 or error > 2**-22 or silent:
+            raise ValueError(f"Clipping, silence or PCM mismatch in {name}: {peak}, {error}")
+        mono = (powers.sum()+2*self.cross)/(2*powers.sum())
+        return {"frames": frames, "channels": 2, "rate": RATE, "bits": bits,
+                "pcm_sha256": self.pcm.hexdigest(), "peak_dbfs": 20*math.log10(peak),
+                "max_decode_error": error, "full_scale_samples": 0,
+                "lr_correlation": self.cross/math.sqrt(powers.prod()) if min(powers) > 0 else None,
+                "mono_loss_db": 10*math.log10(max(1e-15, mono))}
+
+
+def check_levels(measured):
+    if measured["dbtp"] > -3 or measured["mono_loss_db"] < -9:
+        raise ValueError("Master exceeds peak or mono loss limits")
+    if abs(measured["lufs_i"]+24) > .5 and measured["dbtp"] < -3.5:
+        raise ValueError("Unexpected mastering level")
 
 
 def encode(media, path, output, gain, frames):
@@ -111,29 +172,10 @@ def encode(media, path, output, gain, frames):
     if (bits != 24 or int(info["sample_rate"]) != RATE or info["channels"] != 2
             or info["codec_name"] != ("flac" if output.suffix == ".flac" else "pcm_s24le")):
         raise ValueError("Wrong export format")
-    powers = np.zeros(2)
-    cross = 0.
-    peak = error = 0.
-    pcm = hashlib.sha256()
+    seen = Inspector()
     for data, source in zip(chunks(decoded), chunks(path), strict=True):
-        if not np.isfinite(data).all():
-            raise ValueError("Non-finite samples")
-        peak = max(peak, float(np.max(np.abs(data))))
-        error = max(error, float(np.max(np.abs(data-source.astype(float)*gain))))
-        powers += energy(data)
-        cross += np.sum(data[:, 0]*data[:, 1], dtype=float)
-        packed = (data*2**23).astype("<i4").view("u1").reshape(-1, 4)
-        pcm.update(packed[:, :3].tobytes())
-    # A hard-panned isolated stem can legitimately contain an empty channel.
-    silent = max(powers) <= 0 or (output.stem == "Master" and min(powers) <= 0)
-    if peak >= 1-2**-23 or error > 2**-22 or silent:
-        raise ValueError(f"Clipping, silence or PCM mismatch in {output.name}: {peak}, {error}")
-    mono = (powers.sum()+2*cross)/(2*powers.sum())
-    report = {"frames": frames, "channels": 2, "rate": RATE, "bits": bits,
-              "pcm_sha256": pcm.hexdigest(), "peak_dbfs": 20*math.log10(peak),
-              "max_decode_error": error, "full_scale_samples": 0,
-              "lr_correlation": cross/math.sqrt(powers.prod()) if min(powers) > 0 else None,
-              "mono_loss_db": 10*math.log10(max(1e-15, mono))}
+        seen.add(data, source.astype(float)*gain)
+    report = seen.report(output.name, output.stem == "Master", frames, bits)
     if output.stem == "Master":
         report.update(meter(media, decoded))
     decoded.unlink()
@@ -168,11 +210,7 @@ def produce_scene(job, stage):
         raise ValueError("Speech residual exceeds tolerance")
     master = stage/("Master."+config["format"])
     qa["master"] = encode(media, mix, master, gain, frames)
-    measured = qa["master"]
-    if measured["dbtp"] > -3 or measured["mono_loss_db"] < -9:
-        raise ValueError("Master exceeds peak or mono loss limits")
-    if abs(measured["lufs_i"]+24) > .5 and measured["dbtp"] < -3.5:
-        raise ValueError("Unexpected mastering level")
+    check_levels(qa["master"])
     qa["stems"] = {}
     for name, path in stems.items():
         qa["stems"][name] = encode(media, path, stage/(name.title()+".wav"), gain, frames)

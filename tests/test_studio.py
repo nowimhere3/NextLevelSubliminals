@@ -58,7 +58,7 @@ class RecipeTests(unittest.TestCase):
         cfg = recipes.compile_job(self.s, self.out).config
         self.assertEqual(cfg["nature"], [])
         self.assertEqual(cfg["scores"][0]["pads"], [])
-        for change in (dict(duration=1801), dict(solo=["speech"]), dict(format="mp3"),
+        for change in (dict(duration=28801), dict(solo=["speech"]), dict(format="mp3"),
                        dict(base="../private/pilot"), dict(content={"folder":"private"})):
             with self.assertRaises(ValueError):
                 recipes.compile_job(self.s | change, self.out)

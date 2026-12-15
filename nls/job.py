@@ -57,7 +57,8 @@ def local_path(base, name):
         raise ValueError("Absolute paths and parent traversal are forbidden")
     current = base
     for part in path.parts:
-        if os.path.isreserved(part):
+        # Only Windows has reserved device names, and only its path module can check them.
+        if getattr(os.path, "isreserved", lambda _: False)(part):
             raise ValueError("Reserved filename")
         current = current / part
         if current.is_symlink() or current.is_junction():

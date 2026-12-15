@@ -16,7 +16,7 @@ JSON → job.load_job → validated Scene → disk check → private staging
 
 `job.py` shares input checks, voice approval and output boundaries. `render.py` owns scratch allocation, cleanup and promotion. Schema 1 still runs the original fixed pilot. Schema 2 runs `scene.py` and `production.py`. Both use the same pinned local media tools. No server, plugin host or secondary synthesis runtime is required.
 
-Copy a [recipe](presets/heart.json) to `private/` to experiment. Required fields are `schema: 2`, `name`, `output` (unused folder name), `duration_s` (integer 2–43,200), `seed` (unsigned 32-bit integer), `format` (`wav` or `flac`) and `scores`. Provide at least one score, nature layer or frequency layer. Each list accepts up to 16 entries. Use empty lists to omit buses. `stems: true` adds full-length, master-gain WAVs for active background buses. Times are seconds. The renderer resolves durations and score boundaries to 48,000 frames per second.
+Copy a [recipe](presets/heart.json) to `private/` to experiment. Required fields are `schema: 2`, `name`, `output` (unused folder name), `duration_s` (integer 2–28,800), `seed` (unsigned 32-bit integer), `format` (`wav` or `flac`) and `scores`. Provide at least one score, nature layer or frequency layer. Each list accepts up to 16 entries. Use empty lists to omit buses. `stems: true` adds full-length isolated buses. Times are seconds. The renderer resolves durations and score boundaries to 48,000 frames per second.
 
 ## Musical controls
 
@@ -88,7 +88,7 @@ Omit `pan` to retain field stereo or pan a mono projection from −1 to +1. Set 
 
 ## Mixing, speech and release checks
 
-`blocks.py` spools stereo float32 in 262,144-frame blocks. Voices use elapsed integer frames, the room keeps unplayed tails, and event windows include preceding tails. Working audio memory depends on concurrent voices, overlaps and room length. Disk use scales with time. A 30-minute float bus needs 691.2 MB, and a 24-bit WAV needs about 518.4 MB. Budget extra space for regions, stems and full decode checks. WAV switches to RF64 automatically for large programs. The longest duration verified in this build is 30 minutes.
+`blocks.py` processes stereo float32 in 262,144-frame blocks. Voices use elapsed integer frames, the room keeps unplayed tails, and event windows include preceding tails. Working audio memory depends on concurrent voices, overlaps and room length. A 30-minute float bus needs 691.2 MB, and a 24-bit WAV needs about 518.4 MB. WAV switches to RF64 automatically for large programs. At 1,800 seconds the [checkpointed producer](OVERNIGHT.md) takes over, retaining the same score, mixing and calibration functions.
 
 Music and nature are balanced and metered independently. Music starts at −24 LUFS-I. `nature_lu` offsets the field bus from that nominal level when music is present. Individual gains change relative contributions inside a bus. Use `music_gain_db` and `nature_gain_db` after bus matching to change their balance. Common fades last up to 3.2 and 5.1 seconds. A single master gain targets −24 LUFS-I with 0.2 dB margin beneath the −3 dBTP ceiling. Peak protection takes priority. An explicit `master_gain_db` locks comparison gain while retaining output checks.
 

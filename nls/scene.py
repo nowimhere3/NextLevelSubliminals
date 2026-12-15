@@ -64,7 +64,7 @@ def load_layer(spec, length):
 
 def load_scene(config, output=None, duration=None):
     keys(config, "schema name output duration_s seed format tuning scores room nature nature_lu "
-                 "frequencies stems music_gain_db nature_gain_db master_gain_db content layers",
+                 "frequencies stems music_gain_db nature_gain_db master_gain_db content layers nature_evolve",
          "schema name output duration_s seed format scores")
     if output is not None:
         config["output"] = output
@@ -77,7 +77,7 @@ def load_scene(config, output=None, duration=None):
         raise ValueError("Use wav or flac")
     if not isinstance(config["name"], str) or not config["name"].strip():
         raise ValueError("Missing scene name")
-    for field, low, high in (("duration_s", 2, 43200), ("seed", 0, 2**32-1)):
+    for field, low, high in (("duration_s", 2, 28800), ("seed", 0, 2**32-1)):
         if type(config[field]) is not int:
             raise ValueError(f"Expected an integer {field}")
         number(config[field], low, high, field)
@@ -86,6 +86,8 @@ def load_scene(config, output=None, duration=None):
         number(config["master_gain_db"], -60, 36, "Master gain")
     if type(config.setdefault("stems", False)) is not bool:
         raise ValueError("stems must be boolean")
+    if type(config.get("nature_evolve", False)) is not bool:
+        raise ValueError("nature_evolve must be boolean")
     for field, default in (("nature_lu", -8), ("music_gain_db", 0), ("nature_gain_db", 0)):
         number(config.setdefault(field, default), -96, 12, field)
     tuning = config.setdefault("tuning", {})

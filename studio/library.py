@@ -2,7 +2,6 @@
 import json
 from functools import lru_cache
 import re
-import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -10,12 +9,15 @@ from pathlib import Path
 import numpy as np
 
 from nls.job import ROOT, digest, local_path
-from nls.media import TOOLS, file_hash
+from nls.media import find_tool
 from nls.speech import TIMING
 
-TRACKS = ("Master.wav", "Master.flac", "Music.wav", "Nature.wav", "Frequency.wav",
-          "Speech.wav", "Background.wav", "Masked speech.wav", "Dry speech.wav", "Treated speech.wav",
-          *(f"{kind} {n}.wav" for n in (1, 2, 3, 4) for kind in ("Voice", "Dry speech", "Treated speech")))
+# Long-form stems follow the chosen format, so each bus may be WAV or FLAC.
+TRACKS = ("Master.wav", "Master.flac",
+          *(f"{name}.{ext}" for name in ("Music", "Nature", "Frequency", "Speech") for ext in ("wav", "flac")),
+          "Background.wav", "Masked speech.wav", "Dry speech.wav", "Treated speech.wav",
+          *(f"Voice {n}.{ext}" for n in (1, 2, 3, 4) for ext in ("wav", "flac")),
+          *(f"{kind} {n}.wav" for n in (1, 2, 3, 4) for kind in ("Dry speech", "Treated speech")))
 
 
 def identifier(name):
@@ -125,20 +127,34 @@ wave_slots = threading.BoundedSemaphore(2)
 @lru_cache(maxsize=64)
 def waveform(path, modified, size):
     """Reduce the actual decode to peaks. Never cache private PCM in the web tree."""
-    binary = shutil.which("ffmpeg")
-    if not binary or file_hash(Path(binary)) != TOOLS["ffmpeg"]:
-        raise ValueError("Unverified waveform decoder")
+    # Long-form renders record their peaks while verifying, so hours need not be decoded again.
+    stored = local_path(path.parent, "Waveform.json")
+    if stored.is_file() and stored.stat().st_size < 1_000_000:
+        peaks = json.loads(stored.read_bytes()).get(path.name)
+        if peaks:
+            return peaks
+    binary = find_tool("ffmpeg")[0]
     cmd = [binary, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
            "-f", path.suffix[1:], "-i", str(path), "-ac", "2", "-ar", "48000", "-f", "f32le", "-"]
+    # An eight-hour stem can be several gigabytes. Keep pipe reads fixed-size
+    # even when a single display column spans millions of samples.
     peaks = []
     span = 512
+    pending = []
     with wave_slots, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        while data := proc.stdout.read(8*span*512):
+        while data := proc.stdout.read(8*512*512):
             x = np.abs(np.frombuffer(data, "<f4"))
-            peaks.extend(np.maximum.reduceat(x, np.arange(0, len(x), 2*span)))
+            pending.extend(np.maximum.reduceat(x, np.arange(0, len(x), 1024)))
+            group = span//512
+            whole = len(pending)//group*group
+            if whole:
+                peaks.extend(np.asarray(pending[:whole]).reshape(-1, group).max(axis=1))
+                del pending[:whole]
             if len(peaks) >= 4096:
                 peaks = list(np.maximum.reduceat(peaks, np.arange(0, len(peaks), 2)))
                 span *= 2
+        if pending:
+            peaks.append(max(pending))
         if proc.wait() or not peaks:
             raise ValueError("Unable to analyze audio")
     return np.maximum.reduceat(peaks, np.linspace(0, len(peaks), min(len(peaks), 850),

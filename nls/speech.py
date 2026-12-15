@@ -1,5 +1,6 @@
 """Whole-phrase speech scheduling against a frozen, time-aligned background."""
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -19,7 +20,7 @@ ORDERS = ("sequential", "shuffled")
 # Recipes written without these fields keep the original single pass.
 TIMING = {"start_s": 5, "line_gap_s": PILOT.gap/RATE, "loop": False, "pass_gap_s": 2,
           "order": "sequential"}
-MAX_OCCURRENCES = 20000
+MAX_OCCURRENCES = 100000
 
 
 def check_timing(content, duration):
@@ -164,12 +165,12 @@ def treat(path):
     return target
 
 
-def program_level(bed, duration):
+def program_level(blocks, duration):
     """Pooled RMS of the background across the span that may carry speech."""
     first = round(min(3.2, duration/3)*RATE)
     last = duration*RATE-round(min(5.1, duration/3)*RATE)
     total, position = np.zeros(2), 0
-    for block in chunks(bed):
+    for block in blocks:
         low, high = max(0, first-position), min(len(block), last-position)
         if high > low:
             total += energy(block[low:high])
@@ -189,11 +190,10 @@ def reference_file(media, name, takes, gap):
     return raw
 
 
-def place_speech(media, job, bed, qa):
+def plan_layers(media, job):
+    """Prepare every take and place every occurrence. Returns plans and reference recipes."""
     layers = job.layers
     duration = job.config["duration_s"]
-    frames = duration*RATE
-    folder = media.folder
     prepared = prepare(media, layers)
     plans, references = [], []
     for k, (layer, takes) in enumerate(zip(layers, prepared)):
@@ -211,21 +211,30 @@ def place_speech(media, job, bed, qa):
         plans.append((files, rows, repetition))
     if sum(len(rows) for _, rows, _ in plans) > MAX_OCCURRENCES:
         raise ValueError(f"More than {MAX_OCCURRENCES} affirmations would be scheduled. Lengthen the gaps.")
+    return plans, references
 
-    load = lru_cache(maxsize=64)(lambda path: np.fromfile(path, "<f4"))
-    program = program_level(bed, duration) if any(x.mode != "masked" for x in layers) else None
-    total = sum(len(rows) for _, rows, _ in plans)
-    spots = []
-    with bed.open("rb") as reference:
-        def section(spot):
-            reference.seek(spot["start"]*FRAME_BYTES)
-            return read(reference, spot["end_exclusive"]-spot["start"])
 
+@lru_cache(maxsize=64)
+def load_take(path):
+    return np.fromfile(path, "<f4")
+
+
+class Speech:
+    """Calibrated occurrences. section(spot) returns the stereo bed under one of them.
+
+    The speech bus is composed from these on demand, so it never has to be stored.
+    """
+
+    def __init__(self, layers, plans, section, program):
+        self.layers, self.section = layers, section
+        load_take.cache_clear()
+        total = sum(len(rows) for _, rows, _ in plans)
+        spots = []
         for k, (layer, (files, rows, _)) in enumerate(zip(layers, plans)):
             for row in rows:
                 report("Calibrating speech", len(spots), total)
                 path = files[row["line_id"]-1]
-                take = load(path)
+                take = load_take(path)
                 under = section(row)
                 active = active_samples(take)
                 against = under[active] if layer.mode == "masked" else None
@@ -238,30 +247,9 @@ def place_speech(media, job, bed, qa):
                     raise ValueError(f"Line {row['line_id']} failed calibration")
                 spots.append(dict(row, layer=k+1, take=path, trim_db=trim, solo_db=achieved,
                                   overlap_trim_db=0., pan=pan_gains(layer.spec.get("pan", 0))))
-
         spots.sort(key=lambda x: (x["start"], x["layer"]))
-        near = [[] for _ in spots]
-        for i, a in enumerate(spots):
-            for j in range(i+1, len(spots)):
-                if spots[j]["start"] >= a["end_exclusive"]:
-                    break
-                near[i].append(j)
-                near[j].append(i)
-
-        def stereo(spot, gain=True):
-            voice = load(spot["take"])
-            if gain:
-                voice = voice*amplitude(spot["trim_db"])
-            return np.column_stack((voice*spot["pan"][0], voice*spot["pan"][1]))
-
-        def combined(i):
-            a = spots[i]
-            bus = np.zeros((a["end_exclusive"]-a["start"], 2), "f")
-            for j in (i, *near[i]):
-                b = spots[j]
-                low, high = max(a["start"], b["start"]), min(a["end_exclusive"], b["end_exclusive"])
-                bus[low-a["start"]:high-a["start"]] += stereo(b)[low-b["start"]:high-b["start"]]
-            return bus
+        self.index(spots)
+        near = self.near
 
         # Overlapping voices may not add up to more than the loudest of them was set to.
         # Gains only ever fall, so one ordered pass is enough.
@@ -269,8 +257,8 @@ def place_speech(media, job, bed, qa):
             if not near[i]:
                 continue
             report("Balancing overlapping voices", i, len(spots))
-            active = active_samples(load(spot["take"]))
-            ratio = relative_db(rms(combined(i)[active]), rms(section(spot)[active]))
+            active = active_samples(load_take(spot["take"]))
+            ratio = relative_db(rms(self.combined(i)[active]), rms(section(spot)[active]))
             top = max(spots[j]["solo_db"] for j in (i, *near[i]))
             if ratio-top > .1:
                 for j in (i, *near[i]):
@@ -279,6 +267,104 @@ def place_speech(media, job, bed, qa):
                         spots[j]["trim_db"] -= ratio-top
                         spots[j]["overlap_trim_db"] -= ratio-top
 
+    def index(self, spots):
+        """Note which occurrences overlap, so the bus can be composed from any frame."""
+        near = [[] for _ in spots]
+        for i, a in enumerate(spots):
+            for j in range(i+1, len(spots)):
+                if spots[j]["start"] >= a["end_exclusive"]:
+                    break
+                near[i].append(j)
+                near[j].append(i)
+        self.spots, self.near = spots, near
+        self.starts = [x["start"] for x in spots]
+        self.longest = max(x["end_exclusive"]-x["start"] for x in spots)
+
+    @classmethod
+    def restore(cls, layers, spots, section):
+        """Reuse a saved calibration without measuring it again."""
+        self = cls.__new__(cls)
+        self.layers, self.section = layers, section
+        load_take.cache_clear()
+        self.index(spots)
+        return self
+
+    def stereo(self, spot):
+        voice = load_take(spot["take"])*amplitude(spot["trim_db"])
+        return np.column_stack((voice*spot["pan"][0], voice*spot["pan"][1]))
+
+    def combined(self, i):
+        a = self.spots[i]
+        bus = np.zeros((a["end_exclusive"]-a["start"], 2), "f")
+        for j in (i, *self.near[i]):
+            b = self.spots[j]
+            low, high = max(a["start"], b["start"]), min(a["end_exclusive"], b["end_exclusive"])
+            bus[low-a["start"]:high-a["start"]] += self.stereo(b)[low-b["start"]:high-b["start"]]
+        return bus
+
+    def block(self, layer, first, count):
+        """One voice's samples for any stretch of the timeline."""
+        out = np.zeros((count, 2), "<f4")
+        low = bisect_left(self.starts, first-self.longest)
+        for spot in self.spots[low:bisect_left(self.starts, first+count)]:
+            a, b = max(first, spot["start"]), min(first+count, spot["end_exclusive"])
+            if spot["layer"] == layer and a < b:
+                out[a-first:b-first] = self.stereo(spot).astype("<f4")[a-spot["start"]:b-spot["start"]]
+        return out
+
+    def row(self, i):
+        """Every measurement of one occurrence against the actual background."""
+        spot = self.spots[i]
+        layer = self.layers[spot["layer"]-1]
+        under = self.section(spot)
+        active = active_samples(load_take(spot["take"]))
+        voice = self.stereo(spot)
+        bus = self.combined(i) if self.near[i] else voice
+        line = layer.items[spot["line_id"]-1][0]
+        row = {k: v for k, v in spot.items() if k not in ("take", "pan", "solo_db")}
+        row.update(line_sha256=digest(line.encode()), mode=layer.mode,
+                   target_db=layer.level_db, active_frames=int(active.sum()),
+                   pooled_db=relative_db(rms(voice[active]), rms(under[active])),
+                   combined_db=relative_db(rms(bus[active]), rms(under[active])),
+                   lr_db=[relative_db(rms(voice[active, c]), rms(under[active, c]))
+                          if np.any(voice[active, c]) else None for c in (0, 1)])
+        row.update(masking(bus, under, active, spot["start"], layer.level_db))
+        if layer.mode != "masked":
+            for band in row["bands_hz"].values():
+                band["review"] = False
+        return row
+
+
+def summarize(job, plans, speech, overlap):
+    """Per-voice facts for the report and disclosure. overlap holds each voice's largest reduction."""
+    summaries = []
+    for k, (layer, (files, _, repetition)) in enumerate(zip(job.layers, plans)):
+        unique = list(dict.fromkeys(files))
+        summaries.append(dict(
+            repetition, layer=k+1, name=layer.spec.get("name", f"Voice {k+1}"), mode=layer.mode,
+            voice=sorted({voices.describe(v.get("voice") if v["provider"] == "neural" else
+                                          "recording" if v["provider"] == "recording" else "flite")
+                          for _, v, _ in layer.items}),
+            level_db=layer.level_db, pan=layer.spec.get("pan", 0), lines=len(layer.items),
+            voiced_fraction=round(float(np.mean([voiced_fraction(load_take(f)) for f in unique[:12]])), 3),
+            max_overlap_trim_db=overlap[k]))
+    return summaries
+
+
+def place_speech(media, job, bed, qa):
+    layers = job.layers
+    duration = job.config["duration_s"]
+    frames = duration*RATE
+    folder = media.folder
+    plans, references = plan_layers(media, job)
+    program = program_level(chunks(bed), duration) if any(x.mode != "masked" for x in layers) else None
+    with bed.open("rb") as reference:
+        def section(spot):
+            reference.seek(spot["start"]*FRAME_BYTES)
+            return read(reference, spot["end_exclusive"]-spot["start"])
+
+        placed = Speech(layers, plans, section, program)
+        spots = placed.spots
         multi = len(layers) > 1
         paths = [folder/(f"layer-{k+1}.f32" if multi else "speech.f32") for k in range(len(layers))]
         for path in paths:
@@ -289,27 +375,10 @@ def place_speech(media, job, bed, qa):
         try:
             for i, spot in enumerate(spots):
                 report("Writing and measuring speech", i, len(spots))
-                layer = layers[spot["layer"]-1]
-                under = section(spot)
-                active = active_samples(load(spot["take"]))
-                voice = stereo(spot)
-                bus = combined(i) if near[i] else voice
-                line = layer.items[spot["line_id"]-1][0]
-                row = {k: v for k, v in spot.items() if k not in ("take", "pan", "solo_db")}
-                row.update(line_sha256=digest(line.encode()), mode=layer.mode,
-                           target_db=layer.level_db, active_frames=int(active.sum()),
-                           pooled_db=relative_db(rms(voice[active]), rms(under[active])),
-                           combined_db=relative_db(rms(bus[active]), rms(under[active])),
-                           lr_db=[relative_db(rms(voice[active, c]), rms(under[active, c]))
-                                  if np.any(voice[active, c]) else None for c in (0, 1)])
-                row.update(masking(bus, under, active, spot["start"], layer.level_db))
-                if layer.mode != "masked":
-                    for band in row["bands_hz"].values():
-                        band["review"] = False
-                rows.append(row)
+                rows.append(placed.row(i))
                 stream = streams[spot["layer"]-1]
                 stream.seek(spot["start"]*FRAME_BYTES)
-                voice.astype("<f4").tofile(stream)
+                placed.stereo(spot).astype("<f4").tofile(stream)
         finally:
             for stream in streams:
                 stream.close()
@@ -334,17 +403,8 @@ def place_speech(media, job, bed, qa):
     if error > 1e-6:
         raise ValueError("Voice-muted control mismatch")
 
-    summaries = []
-    for k, (layer, (files, _, repetition)) in enumerate(zip(layers, plans)):
-        unique = list(dict.fromkeys(files))
-        summaries.append(dict(
-            repetition, layer=k+1, name=layer.spec.get("name", f"Voice {k+1}"), mode=layer.mode,
-            voice=sorted({voices.describe(v.get("voice") if v["provider"] == "neural" else
-                                          "recording" if v["provider"] == "recording" else "flite")
-                          for _, v, _ in layer.items}),
-            level_db=layer.level_db, pan=layer.spec.get("pan", 0), lines=len(layer.items),
-            voiced_fraction=round(float(np.mean([voiced_fraction(load(f)) for f in unique[:12]])), 3),
-            max_overlap_trim_db=min([r["overlap_trim_db"] for r in rows if r["layer"] == k+1])))
+    overlap = [min(r["overlap_trim_db"] for r in rows if r["layer"] == k+1) for k in range(len(layers))]
+    summaries = summarize(job, plans, placed, overlap)
     qa["speech"] = {"target_db": layers[0].level_db, "residual": error,
                     "repetition": plans[0][2], "layers": summaries,
                     "max_combined_db": max(r["combined_db"] for r in rows),

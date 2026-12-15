@@ -38,7 +38,11 @@ const descriptions=[
 ]
 const audio=$('audio')
 const copy=structuredClone,esc=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const time=t=>Math.floor((t||0)/60)+':'+String(Math.floor((t||0)%60)).padStart(2,'0')
+const two=n=>String(Math.floor(n)).padStart(2,'0')
+const time=t=>(t||0)>=3600?Math.floor(t/3600)+':'+two(t%3600/60)+':'+two(t%60):Math.floor((t||0)/60)+':'+two((t||0)%60)
+const hours=m=>Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')
+const spanText=t=>t<90?Math.max(1,Math.round(t))+' s':t<5400?Math.round(t/60)+' min':hours(Math.round(t/60))
+const size=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.max(1,Math.round(b/1e6))+' MB'
 const db=v=>`${v>0?'+':''}${Number(v.toFixed(1))} dB`
 const fill=el=>el.style.setProperty('--v',((el.value-el.min)/(el.max-el.min)*100)+'%')
 let catalog,keys,chakras,s,records=[],current,tab='music',page='studio',bins=[],pending=false
@@ -115,15 +119,54 @@ function changed(){
   $('preview').title='Render the current controls. Playback stays on the last loaded recording.'
   $('seconds').textContent=Math.min(preview,s.duration||preview)+'s'
   if(tab==='speech')outlook()
+  estimate()
+}
+let estimateKey,estimateTimer
+function estimate(){
+  if(!s)return
+  const key=JSON.stringify(s)
+  if(key===estimateKey)return
+  estimateKey=key
+  clearTimeout(estimateTimer)
+  estimateTimer=setTimeout(async()=>{
+    const line=$('estimate')
+    try{
+      const e=await api('estimate',{settings:s})
+      if(key!==estimateKey)return
+      const short=e.required>e.free
+      line.className=short?'short':''
+      line.textContent=`About ${size(e.output)} of audio`+
+        (e.long?` · needs ${size(e.required)} free while rendering · ${size(e.free)} available. It can be paused and resumed.`:'')+
+        (short?' Free more space, turn off stems or shorten the recording.':'')+
+        (e.rf64?' WAV above 4 GB is written as RF64, which browsers may not play. FLAC is recommended.':'')
+      line.hidden=!(e.long||short||e.output>2e8)
+    }catch(error){
+      if(key!==estimateKey)return
+      line.hidden=!(s.duration>=1800)
+      line.className='short'
+      line.textContent='Storage estimate unavailable. '+error.message
+    }
+  },300)
 }
 function updateLength(){preview=Number($('length').value);changed()}
 $('length').onchange=updateLength
 $('format').onchange=e=>{s.format=e.target.value;changed()}
+// Choosing an hour or more starts from storage-friendly output. Both can be changed back.
+function setDuration(seconds){
+  const became=seconds>=3600&&seconds<=28800&&!(s.duration>=3600)&&(s.stems||s.format!=='flac')
+  s.duration=seconds
+  all('[data-set=speechStart],[data-key=start],[data-set=start],[data-set=stop],[data-set=hold],[data-set=ramp]').forEach(el=>el.max=seconds)
+  if(became){
+    s.format='flac';s.stems=false;$('format').value='flac';$('stems').checked=false
+    message('For a long recording: switched to FLAC without background stems. You can change either.')
+  }
+  changed()
+}
 $('duration').onchange=e=>{
   $('customTime').hidden=e.target.value!=='custom'
-  if($('customTime').hidden){s.duration=Number(e.target.value);$('durationS').value=s.duration;changed()}
+  if($('customTime').hidden){setDuration(Number(e.target.value));$('durationS').value=s.duration}
 }
-$('durationS').oninput=e=>{s.duration=Number(e.target.value);changed()}
+$('durationS').oninput=e=>setDuration(Number(e.target.value))
 $('stems').onchange=e=>{s.stems=e.target.checked;changed()}
 
 const busInfo={
@@ -178,7 +221,8 @@ function nature(){
   return `<div class="sectionTitle"><h2>Soundscape</h2><button class="mini" id="original">Restore preset</button></div>`+Object.entries(names).map(([id,label])=>`<div class="level">
   <label class="check"><input type="checkbox" data-env="${id}" ${s.nature.includes(id)?'checked':''}>${icon(id==='wind'?'leaf':'water')}${label}</label>
   <input type="range" min="-36" max="6" step=".5" aria-label="${label} gain" data-level="${id}" value="${s.levels[id]}" ${s.nature.includes(id)?'':'disabled'}><output>${db(s.levels[id])}</output></div>`).join('')+
-  `<div class="fields">${select('Optional coloured noise','noise',{off:'Off',white:'White',pink:'Pink',brown:'Brown'})}${num('Variation seed','seed',0,4294967295)}</div><p>Use the checkboxes to mute individual sources. Source trims adjust their balance within the environmental mix. Rain, ocean, birds and fireplace recordings are unavailable.</p>`
+  `<details><summary>Advanced settings</summary><label class="check gap"><input type="checkbox" id="evolve" ${s.evolve?'checked':''}>Vary short field recordings for sessions of 30 minutes or longer</label>`+
+  `<div class="fields">${select('Optional coloured noise','noise',{off:'Off',white:'White',pink:'Pink',brown:'Brown'})}${num('Variation seed','seed',0,4294967295)}</div></details><p>Use the checkboxes to mute individual sources. Source trims adjust their balance within the environmental mix. Rain, ocean, birds and fireplace recordings are unavailable.</p>`
 }
 function frequencies(){
   const beat=['binaural','monaural','isochronic'].includes(s.mode)
@@ -202,10 +246,12 @@ const defaultVoice=()=>catalog.voices.find(v=>v.id==='kokoro-af_heart'&&v.instal
 const options=(entries,value)=>entries.map(([v,text,off])=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''} ${off?'disabled':''}>${esc(text)}</option>`).join('')
 function voiceOptions(value,recording){
   const group=(label,engine)=>`<optgroup label="${label}">${options(catalog.voices.filter(v=>v.engine===engine).map(v=>[v.id,v.label+(v.installed?'':' (not installed)'),!v.installed]),value)}</optgroup>`
-  return group('Neural · Kokoro','kokoro')+group('Neural · Piper','piper')+group('Lightweight fallback','flite')+
+  return group('Neural · Kokoro','kokoro')+group('Neural · Piper','piper')+group('Legacy fallback','flite')+
     (recording?`<optgroup label="Your own voice">${options([['recording','Recorded speech']],value)}</optgroup>`:'')
 }
-const modeOptions=(value,recorded,background=true)=>options(Object.entries(MODES).filter(([k])=>background||k!=='background')
+const WHISPERS=['whisper-style','whisper']
+const modeOptions=(value,recorded,background=true,all=true)=>options(Object.entries(MODES)
+  .filter(([k])=>(background||k!=='background')&&(all||!WHISPERS.includes(k)||k===value))
   .map(([k,text])=>k==='whisper'&&!recorded?[k,'True whisper · needs whispered takes',true]:[k,text]),value)
 const panText=v=>Math.abs(v)<.01?'Centre':`${v<0?'Left':'Right'} ${Math.round(Math.abs(v)*100)}%`
 const approvedCollections=()=>catalog.collections.filter(c=>c.script)
@@ -238,7 +284,7 @@ function layerCard(layer,i){
     <label>Speech mode<select data-key="mode">${modeOptions(layer.mode,recorded,false)}</select></label>
     ${loopToggle(layer.loop,'data-layer-loop')}
     <label>Playback order<select data-key="order">${options([['sequential','Script order'],['shuffled','Shuffled · repeatable']],layer.order)}</select></label>
-    ${field('Starts · seconds','start',0,1800,'any')}${field('Gap between lines · s','lineGap',0,60,.1)}${field('Gap between passes · s','passGap',0,600,.5)}
+    ${field('Starts · seconds','start',0,s.duration,'any')}${field('Gap between lines · s','lineGap',0,60,.1)}${field('Gap between passes · s','passGap',0,600,.5)}
     <div class="slider"><label>Level<output>${db(layer.gain)}</output></label><input type="range" min="-24" max="12" step=".5" data-key="gain" value="${layer.gain}" aria-label="Voice ${i+2} level"></div>
     <div class="slider"><label>Stereo position<output>${panText(layer.pan)}</output></label><input type="range" min="-1" max="1" step=".05" data-key="pan" value="${layer.pan}" aria-label="Voice ${i+2} stereo position"></div>
   </div></div>`
@@ -252,17 +298,18 @@ function speech(){
   <div class="fields gap essentials">
     <div><label for="voice">Voice</label><div class="voicePick"><select id="voice" ${background?'disabled':''}>${voiceOptions(s.voice,true)}</select>
       <button class="ghost" id="hear" title="Hear a short neutral sentence in this voice" aria-label="Hear this voice" ${background||recorded&&!(s.script&&takesApproved)?'disabled':''}>${icon('play')}</button></div></div>
-    <label>Speech mode<select data-set="speechMode">${modeOptions(s.speechMode,recorded)}</select></label>
+    <label>Speech mode<select data-set="speechMode">${modeOptions(s.speechMode,recorded,true,false)}</select></label>
     ${loopToggle(s.loop,'data-loop')}</div>
   ${recorded?`<p>Choose one PCM WAV per nonblank line, in order. Confirm the list before approval.</p><input type="file" id="takes" multiple accept=".wav"><p id="order">${files.map(f=>esc(f.name)).join(' · ')}</p>`:''}
   <p class="problem" id="outlookProblem" role="alert" hidden></p>
   <p>${NOTICES[s.speechMode]}</p>
   <div class="actions"><button class="primary" id="approve">Review &amp; approve</button><button class="ghost" id="remove">Clear workspace</button></div>
   <details class="advanced" id="advanced" ${advanced?'open':''}><summary>${icon('tune')}Advanced Settings${icon('down')}</summary>
-  <div class="fields">${num('Speech starts · seconds','speechStart',0,1800)}${select('Playback order','order',{sequential:'Script order',shuffled:'Shuffled · repeatable'})}
+  <div class="fields">${num('Speech starts · seconds','speechStart',0,s.duration)}${select('Playback order','order',{sequential:'Script order',shuffled:'Shuffled · repeatable'})}
   <label>Gap between lines · s<input type="number" min="0" max="60" step="0.1" data-set="lineGap" value="${s.lineGap??''}"></label>
   <label>Gap between passes · s<input type="number" min="0" max="600" step="0.5" data-set="passGap" value="${s.passGap??''}" ${s.loop?'':'disabled'}></label>
   <div class="slider"><label>Stereo position<output>${panText(s.pan)}</output></label><input type="range" id="pan" min="-1" max="1" step=".05" value="${s.pan}" aria-label="Main voice stereo position"></div>
+  <label>Whisper treatments<select id="treatment">${options([['','None'],['whisper-style','Whisper-style · processed, not recommended'],['whisper',recorded?'True whisper · your whispered takes':'True whisper · needs whispered takes',!recorded]],WHISPERS.includes(s.speechMode)?s.speechMode:'')}</select></label>
   ${s.layers.length?`<div class="row flags"><label class="check"><input type="checkbox" data-main="voiceMute" ${s.voiceMute?'checked':''}>Mute main voice</label><label class="check"><input type="checkbox" data-main="voiceSolo" ${s.voiceSolo?'checked':''}>Solo main voice</label></div>`:''}</div>
   ${combineFields()}
   <div class="miniTitle group">Additional voices</div>
@@ -382,6 +429,7 @@ function bindSpeech(){
     if(script&&!confirm('Clear the current workspace? Saved versions stay private.'))return
     script='';files=[];collectionName='';invalidate();dropRecordedVoice();controls()
   }
+  $('treatment').onchange=e=>{s.speechMode=e.target.value||'masked';mixer();controls();changed()}
   $('pan').oninput=e=>{s.pan=+e.target.value;fill(e.target);e.target.parentNode.querySelector('output').value=panText(s.pan);changed()}
   fill($('pan'))
   all('[data-main]').forEach(el=>el.onchange=()=>{s[el.dataset.main]=el.checked;changed()})
@@ -486,6 +534,7 @@ function controls(){
     fill(el)
     el.oninput=()=>{fill(el);s.levels[el.dataset.level]=+el.value;el.nextElementSibling.value=db(+el.value);changed()}
   })
+  if($('evolve'))$('evolve').onchange=e=>{s.evolve=e.target.checked;changed()}
   if($('original'))$('original').onclick=()=>{
     const base=catalog.factory[s.base];s.levels=copy(base.levels);s.nature=copy(base.nature);controls();mixer();changed()
   }
@@ -635,17 +684,21 @@ async function poll(){
   if(job.status==='running'){
     lock(true)
     const seconds=time((Date.now()/1000)-job.start)
-    $('status').innerHTML=`<span>${job.cancelled?'Stopping at next checkpoint…':esc(job.stage)} · ${seconds}</span>
-    <progress aria-label="Stage progress" ${job.ratio==null?'':`value="${job.ratio}" max="1"`}></progress>
-    <button id="cancel" ${job.cancelled?'disabled':''}>Cancel</button>`
+    const overall=job.long&&job.ratio!=null?` · ${Math.floor(job.ratio*100)}%`:''
+    const left=job.remaining!=null?` · about ${spanText(job.remaining)} left`:''
+    $('status').innerHTML=`<span>${job.cancelled?'Stopping at next checkpoint…':esc(job.stage)}${overall} · ${seconds}${left}</span>
+    <progress aria-label="${job.long?'Overall progress':'Stage progress'}" ${job.ratio==null?'':`value="${job.ratio}" max="1"`}></progress>
+    <button id="cancel" ${job.cancelled?'disabled':''}>${job.long?'Pause':'Cancel'}</button>`
     $('cancel').onclick=()=>api('cancel',{id:job.id})
-    return setTimeout(poll,500)
+    return setTimeout(poll,job.long?1500:500)
   }
   const snapshot=rendering;rendering=null;lock(false)
-  forecast={key:null}
+  forecast={key:null};estimateKey=null
   if(tab==='speech')outlook()
+  savedWork().catch(handle);estimate()
   if(job.status==='error')return message(job.error,true)
   if(job.status==='cancelled')return message('Cancelled. No output published.')
+  if(job.status==='paused')return message('Paused. Resume the saved recording under Output.')
   if(job.status==='done'){
     records=await api('library')
     if(page==='library'){filter='all';library()}
@@ -656,12 +709,37 @@ async function poll(){
     message(`${result.preview?'Preview ready':'Render verified'} · ${time(result.seconds)} · ${result.lufs} LUFS-I · ${result.peak} dBTP`)
   }
 }
+async function savedWork(){
+  const items=await api('saved')
+  const box=$('savedWork')
+  box.hidden=!items.length
+  box.innerHTML=items.length?'<h3>Unfinished recordings</h3>'+items.map(x=>`<div class="savedItem"><strong>${esc(x.title)}</strong>
+    <p>${spanText(x.duration_s)} · ${Math.floor(x.progress*100)}% checkpoint · ${size(x.bytes)} used${x.running?' · rendering now':''}</p>
+    <p>${esc(x.name)}${x.stage?' · '+esc(x.stage):''}</p>
+    ${x.running?'':`<div class="row"><button class="ghost" data-resume="${esc(x.name)}">Resume</button><button class="ghost" data-discard="${esc(x.name)}">Discard</button></div>`}</div>`).join(''):''
+  all('[data-resume]').forEach(b=>b.onclick=async()=>{
+    if(pending)return message('Wait for the current render to finish first.')
+    lock(true);$('status').textContent='Checking saved work…';rendering=null
+    try{await api('resume',{name:b.dataset.resume});poll()}catch(e){lock(false);handle(e)}
+  })
+  all('[data-discard]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Delete the unfinished recording '+b.dataset.discard+'? This cannot be undone.'))return
+    await api('discard',{name:b.dataset.discard});await savedWork()
+  })
+}
+async function version(){
+  const v=await api('version')
+  if(!v.stale)return
+  $('connection').textContent='Restart needed';$('connection').classList.add('stale')
+  message('The studio files changed since this server started. Finish any render, then close and reopen the studio.',true)
+}
 $('preview').onclick=()=>start(true)
 $('render').onclick=()=>start(false)
 $('help').onclick=()=>dialog(`<h2>Using NextLevel Studio</h2>
 <p>Choose a chakra to load its factory score and available reference recording. The landscape and tonic describe your selected recipe. The player always names the actual loaded audio.</p>
 <p>Make adjustments, then use Preview. Changes are rendered offline. Select a shorter preview to hear just the opening. Set a longer preview if your script will not fit.</p>
 <p>M mutes a layer. S solos enabled layers together. Resonance and instruments share the music bus. Noise and field recordings share the nature bus. The faders set relative balance before common loudness matching. Playback volume is independent.</p>
+<p>Recordings of 30 minutes or more are built in saved segments. Pause them, close the studio or restart the computer, then resume under Output. Changing an approved script or the recipe starts a new recording.</p>
 <p>Save a preset to keep your settings. Render audio creates a verified local master. Choose a stem below the player title to inspect it. Reduce playback volume before switching to dry speech.</p>
 <p>Affirmations: write or open a collection, approve it, then choose a voice and a speech mode. The play button beside the voice speaks a neutral sentence, not your script. Masked speech sits under the music; audible mode is for clear affirmations. Whisper-style is processed speech. True whisper uses only recordings you declare as whispered. Extra voices and combined collections are under Advanced Settings.</p>
 <p>Begin at low volume. Chakra associations are musical conventions. Technical verification cannot determine comfort or whether every listener will hear the speech.</p>`)
@@ -670,6 +748,7 @@ async function init(){
   catalog=data;keys=Object.keys(data.factory);chakras=Object.keys(data.notes);records=list
   $('connection').className='online';$('connection').textContent='Engine online'
   loadFactory('heart')
+  await savedWork();await version()
   if(status.status==='running')poll()
 }
 init().catch(handle)

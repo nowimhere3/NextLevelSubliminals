@@ -3,9 +3,14 @@
 import hashlib
 import json
 import math
+import os
 import platform
 import shutil
 import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager, suppress
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -24,11 +29,45 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def find_tool(name):
+    """Locate ffmpeg or ffprobe. Returns (path, sha256).
+
+    NLS_FFMPEG or NLS_FFPROBE names a specific binary; otherwise PATH is searched.
+    Windows keeps the exact tested builds. Elsewhere there is no single build to
+    pin, so the binary's digest is recorded and its filters are checked instead.
+    """
+    path = os.environ.get("NLS_"+name.upper()) or shutil.which(name)
+    if not path or not Path(path).is_file():
+        raise ValueError(f"Missing or unverified {name} executable. "
+                         f"Install FFmpeg or set NLS_{name.upper()} to its path")
+    path = str(Path(path).resolve())
+    if not os.access(path, os.X_OK):
+        raise ValueError(f"{name} is not executable")
+    found = _digest(path, Path(path).stat().st_mtime_ns)
+    if sys.platform == "win32" and found != TOOLS[name]:
+        raise ValueError(f"Missing or unverified {name} executable")
+    return path, found
+
+
+@lru_cache(maxsize=8)
+def _digest(path, modified):
+    return file_hash(Path(path))
+
+
 def execute(command, folder, data=None, timeout=90):
     result = subprocess.run(command, cwd=folder, input=data, capture_output=True, timeout=timeout)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors="replace")[-1000:])
     return result
+
+
+class Sink:
+    def __init__(self, process):
+        self.process, self.log = process, b""
+
+    def write(self, block):
+        report()
+        self.process.stdin.write(block.astype("<f4", copy=False).tobytes())
 
 
 def raw_input(channels, filename="pipe:0"):
@@ -45,16 +84,15 @@ class Media:
         self.folder = folder
         self.tools = {"python": platform.python_version(), "numpy": np.__version__}
         self.paths = {}
-        for name, expected in TOOLS.items():
-            path = shutil.which(name)
-            if not path or file_hash(Path(path)) != expected:
-                raise ValueError(f"Missing or unverified {name} executable")
+        for name in TOOLS:
+            path, found = find_tool(name)
             self.paths[name] = path
             version = execute([path, "-version"], folder).stdout.decode().splitlines()[0]
-            self.tools[name] = {"version": version, "sha256": expected}
+            self.tools[name] = {"version": version, "sha256": found}
         filters = self.ff("-filters").stdout.decode().splitlines()
         available = {row.split()[1] for row in filters if len(row.split()) >= 2}
-        required = {"amix", "afade", "highpass", "aresample", "volume", "anoisesrc", "loudnorm"}
+        required = {"amix", "afade", "highpass", "lowpass", "aresample", "volume",
+                    "anoisesrc", "loudnorm", "ebur128", "pan", "join"}
         if needs_flite:
             required.add("flite")
         if required - available:
@@ -64,6 +102,61 @@ class Media:
         report()
         return execute([self.paths["ffmpeg"], "-nostdin", "-hide_banner", "-v", log,
                         "-nostats", "-xerror", "-n", *args], self.folder, data, self.timeout)
+
+    @contextmanager
+    def feed(self, *args, log="error"):
+        """Stream stereo float samples into FFmpeg. Yields a sink with write(block) and log."""
+        report()
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(
+                [self.paths["ffmpeg"], "-hide_banner", "-v", log, "-nostats", "-xerror", "-n",
+                 *raw_input(2), *args], cwd=self.folder, stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=errors)
+            sink = Sink(process)
+            try:
+                try:
+                    yield sink
+                    process.stdin.close()
+                except BrokenPipeError:
+                    pass   # FFmpeg stopped reading. Its own message below says why.
+                code = process.wait(timeout=self.timeout)
+                errors.seek(0)
+                sink.log = errors.read()
+                if code:
+                    raise ValueError(sink.log.decode(errors="replace")[-1000:])
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                with suppress(OSError):
+                    process.stdin.close()
+
+    def generate(self, args):
+        """Start a source that writes float samples to its standard output."""
+        report()
+        return subprocess.Popen([self.paths["ffmpeg"], "-nostdin", "-v", "error", "-xerror", *args],
+                                cwd=self.folder, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def drain(self, path, frames):
+        """Decode a finished file as stereo float blocks without writing it out again."""
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(
+                [self.paths["ffmpeg"], "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist",
+                 "file,pipe", "-i", str(path), "-f", "f32le", "-"], cwd=self.folder,
+                stdout=subprocess.PIPE, stderr=errors)
+            try:
+                while data := process.stdout.read(frames*8):
+                    if len(data) % 8:
+                        raise ValueError("Truncated decode")
+                    yield np.frombuffer(data, "<f4").reshape(-1, 2)
+                if process.wait(timeout=self.timeout):
+                    errors.seek(0)
+                    raise ValueError(errors.read().decode(errors="replace")[-1000:])
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdout.close()
 
     def ffprobe(self, name):
         return execute([self.paths["ffprobe"], "-v", "error", "-show_streams",

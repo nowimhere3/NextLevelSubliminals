@@ -7,12 +7,21 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
+import socket
+import subprocess
+import sys
 import threading
 import time
+from collections import deque
+from urllib.error import HTTPError
 from urllib.parse import urlsplit, parse_qs
+from urllib.request import urlopen
 import webbrowser
 
-from nls.job import unique_fields
+from nls import longform
+from nls.job import RENDERS, ROOT, unique_fields
+from nls.media import file_hash
 from nls.progress import observer
 from nls.render import render
 from . import library, recipes
@@ -26,6 +35,33 @@ class Cancelled(Exception):
     pass
 
 
+def code_version():
+    """A fingerprint of the Python the server runs, to notice when files move on."""
+    files = sorted([*(ROOT/"nls").glob("*.py"), *Path(__file__).parent.glob("*.py")])
+    return "".join(file_hash(p) for p in files)
+
+
+BUILD = code_version()
+STARTED = time.time()
+
+
+class Remaining:
+    """Time left, from the rate over the last few minutes. Silent until it means something."""
+
+    def __init__(self):
+        self.samples = deque()
+
+    def update(self, ratio, now):
+        if not self.samples or now-self.samples[-1][0] >= 1:
+            self.samples.append((now, ratio))
+        while len(self.samples) > 2 and now-self.samples[0][0] > 240:
+            self.samples.popleft()
+        start, first = self.samples[0]
+        if now-start < 45 or ratio-first < .02:
+            return None
+        return (1-ratio)*(now-start)/(ratio-first)
+
+
 class Queue:
     def __init__(self):
         self.lock = threading.Lock()
@@ -37,11 +73,15 @@ class Queue:
 
     def start(self, body):
         with self.lock:
+            if code_version() != BUILD:
+                raise ValueError("The engine changed. Restart Studio before rendering or resuming.")
             if self.state["status"] == "running":
                 raise ValueError("A render is already in progress")
             key = secrets.token_hex(6)
             self.state = dict(status="running", stage="Validating recipe", id=key,
-                              start=time.time(), cancelled=False, ratio=None)
+                              start=time.time(), cancelled=False, ratio=None,
+                              long=False, remaining=None, name=None)
+            self.remaining = Remaining()
             threading.Thread(target=self.run, args=(body, key), daemon=False).start()
             return dict(self.state)
 
@@ -58,19 +98,32 @@ class Queue:
             if self.state["cancelled"]:
                 raise Cancelled()
             if stage:
-                self.state.update(stage=stage, ratio=done/total if total else None)
+                ratio = done/total if total else None
+                self.state.update(stage=stage, ratio=ratio)
+                # Long renders report overall progress, which can be projected forward.
+                if self.state.get("long") and ratio is not None:
+                    self.state["remaining"] = self.remaining.update(ratio, time.time())
 
     def run(self, body, key):
         token = observer.set(self.step)
+        long = False
         try:
-            prefix = "Preview" if body.get("preview") is not None else "Studio"
-            name = f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}-{key}"
-            job = recipes.compile_job(body["settings"], name, body.get("preview"))
+            if body.get("resume") is not None:
+                job = longform.saved_job(RENDERS, body["resume"])
+                name = job.destination.name
+            else:
+                prefix = "Preview" if body.get("preview") is not None else "Studio"
+                name = f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}-{key}"
+                job = recipes.compile_job(body["settings"], name, body.get("preview"))
+            long = job.config["duration_s"] >= longform.LONG_SECONDS
+            with self.lock:
+                self.state.update(long=long, name=name, title=job.config["name"])
             self.step("Checking local tools")
             render(job)
             outcome = dict(status="done", result=library.identifier(name))
         except Cancelled:
-            outcome = dict(status="cancelled")
+            retained = long and (longform.workspace(job.destination)/longform.STATE).is_file()
+            outcome = dict(status="paused" if retained else "cancelled")
         except Exception as exc:
             outcome = dict(status="error", error=str(exc)[:500] or "Rendering failed")
         finally:
@@ -93,6 +146,13 @@ def action(endpoint, body):
         return queue.start(body)
     if endpoint == "/api/cancel":
         return queue.cancel(body["id"])
+    if endpoint == "/api/estimate":
+        return recipes.storage(body["settings"])
+    if endpoint == "/api/resume":
+        return queue.start({"resume": body["name"]})
+    if endpoint == "/api/discard":
+        longform.discard(RENDERS, body["name"])
+        return {"saved": longform.saved(RENDERS)}
     if endpoint == "/api/approve":
         if body.get("confirmed") is not True:
             raise ValueError("Confirm text and internal-use rights first")
@@ -111,8 +171,7 @@ def action(endpoint, body):
         return library.details(body["id"])
     if endpoint == "/api/open":
         path, _ = library.lookup(body["id"])
-        os.startfile(str(path))
-        return {"opened": True}
+        return {"opened": open_folder(path)}
     raise ValueError("Unknown action")
 
 
@@ -195,6 +254,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(data)
             elif url.path == "/api/status":
                 self.send_data(queue.current())
+            elif url.path == "/api/saved":
+                self.send_data(longform.saved(RENDERS))
+            elif url.path == "/api/version":
+                self.send_data({"app": "nextlevel-studio", "build": BUILD, "pid": os.getpid(),
+                                "started": STARTED, "stale": code_version() != BUILD})
             elif url.path == "/api/catalog":
                 self.send_data(recipes.catalog())
             elif url.path == "/api/library":
@@ -232,6 +296,44 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data({"error": str(exc)}, 400)
 
 
+class Server(ThreadingHTTPServer):
+    # Windows lets a second server share a port with SO_REUSEADDR, and the older one
+    # keeps answering with its old code. Claim the port exclusively instead.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def running(url):
+    """The code version of a studio already on this port, "" for an older one, else None."""
+    try:
+        with urlopen(url+"api/version", timeout=3) as reply:
+            return json.load(reply).get("build", "")
+    except HTTPError:
+        try:
+            with urlopen(url+"api/catalog", timeout=10) as reply:
+                return "" if "heart" in json.load(reply)["factory"] else None
+        except (OSError, ValueError, KeyError):
+            return None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def open_folder(path):
+    """Show a folder in the desktop file manager."""
+    if sys.platform == "win32":
+        os.startfile(str(path))
+        return True
+    opener = "open" if sys.platform == "darwin" else shutil.which("xdg-open")
+    if not opener:
+        raise ValueError(f"No file manager is available. The files are in {path}")
+    subprocess.Popen([opener, str(path)])
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8848)
@@ -239,15 +341,18 @@ def main():
     args = parser.parse_args()
     url = f"http://127.0.0.1:{args.port}/"
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        server = Server(("127.0.0.1", args.port), Handler)
     except OSError:
-        if args.open:
-            from urllib.request import urlopen
-            with urlopen(url+"api/catalog", timeout=3) as reply:
-                if "heart" in json.load(reply)["factory"]:
-                    webbrowser.open(url)
-                    return
-        raise
+        other = running(url)
+        if other == BUILD:
+            print("NextLevel Studio is already running at "+url)
+            if args.open:
+                webbrowser.open(url)
+            return
+        raise SystemExit(
+            f"Port {args.port} is in use by " + ("another program" if other is None else
+            "a studio running different code") + ". Nothing was stopped. Close it (after any "
+            "render finishes) and start again, or choose another port with --port.")
     print("NextLevel Studio  "+url+"   |   Ctrl+C to close", flush=True)
     if args.open:
         webbrowser.open(url)

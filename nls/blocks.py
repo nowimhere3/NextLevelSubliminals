@@ -42,7 +42,8 @@ def channel_scale(total, frames, preserve_pan=False):
 
 
 def width(block, amount):
-    mid = block.mean(axis=1, keepdims=True)
+    # Two stereo columns only. Avoid the general strided reduction on overnight passes.
+    mid = ((block[:, 0] + block[:, 1]) * .5)[:, None]
     return mid + (block-mid)*amount
 
 

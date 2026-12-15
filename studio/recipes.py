@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nls import voices
+from nls import longform, voices
 from nls.audio import active_samples, rms
 from nls.job import ROOT, digest, local_path, read_file, read_json, read_voice
 from nls.media import Media
@@ -45,6 +45,8 @@ def upgrade(s):
     """
     if not isinstance(s, dict):
         return s
+    if "evolve" not in s:
+        s = s | {"evolve": True}
     if not REPEAT.keys() & s.keys():
         s = s | REPEAT | {"loop": not s.get("script")}
     if "voice" not in s and "speechMode" not in s:
@@ -85,7 +87,7 @@ def defaults(key):
     pair = key == "hybrid-pair"
     assets = {row["asset"] for row in cfg["nature"]}
     return dict(base=key, title="Returning" if key.startswith("hybrid") else cfg["name"].split(" - ")[-1], duration=60, format="wav",
-                seed=cfg["seed"], stems=True, a4=432, octave=score["octave"], temperament="equal",
+                seed=cfg["seed"], stems=True, evolve=True, a4=432, octave=score["octave"], temperament="equal",
                 exact=None, pad="original", strike="original", warmth=1, wet=cfg["room"]["wet"],
                 nature=[x for x in SOURCES if x in assets], levels=dict.fromkeys(SOURCES, 0),
                 mode="binaural" if pair else "off", carrier=171.43931361256554 if pair else 180,
@@ -251,14 +253,19 @@ def compile_job(s, output, preview=None):
         values = s[field]
         if not isinstance(values, list) or len(values) != len(set(values)) or set(values)-set(allowed):
             raise ValueError("Unknown audio layer")
+    if type(s["evolve"]) is not bool:
+        raise ValueError("Field recording variation is on or off")
     if type(s["voiceMute"]) is not bool or type(s["voiceSolo"]) is not bool:
         raise ValueError("Voice mute and solo are on or off")
     if type(s["duration"]) is not int or type(s["sweep"]) is not bool:
         raise ValueError("Use whole seconds and a valid transition setting")
-    full = number(s["duration"], 2, 1800, "Duration in seconds")
+    full = number(s["duration"], 2, longform.MAXIMUM_SECONDS, "Duration in seconds")
     duration = min(full, choose(preview, (10, 15, 30, 60))) if preview is not None else full
     cfg.update(name=title(s["title"]), output=output, duration_s=duration, seed=s["seed"],
                stems=True if preview else s["stems"], format="wav" if preview else s["format"])
+    # Only long recordings vary their looped recordings; shorter renders sound as before.
+    if s["evolve"] and full >= longform.LONG_SECONDS:
+        cfg["nature_evolve"] = True
     cfg["tuning"], _ = resolve(s)
     cfg["room"]["wet"] = s["wet"]
     gains = s["gain"]
@@ -485,7 +492,7 @@ def measured(sources, duration):
 def outlook(s):
     """The schedule that a full render of these settings would use."""
     s = upgrade(s)
-    duration = number(s["duration"], 2, 1800, "Duration in seconds")
+    duration = number(s["duration"], 2, longform.MAXIMUM_SECONDS, "Duration in seconds")
     if not speaking(s):
         check_timing(dict(start_s=s["speechStart"], line_gap_s=s["lineGap"], loop=s["loop"],
                           pass_gap_s=s["passGap"], order=s["order"]), duration)
@@ -506,6 +513,32 @@ def outlook(s):
     return dict(plans[0][1], lines=len(layers[0].items), voices=len(plans),
                 occurrences=len(spots), first_s=min(x["start"] for x in spots)/48000,
                 last_s=max(x["end_exclusive"] for x in spots)/48000)
+
+
+def storage(s):
+    """Expected size of a render and the space it needs, from the controls alone."""
+    s = upgrade(s)
+    duration = number(s["duration"], 2, longform.MAXIMUM_SECONDS, "Duration in seconds")
+    if s["format"] not in ("wav", "flac") or type(s["stems"]) is not bool:
+        raise ValueError("Choose a format and whether to include stems")
+
+    def active(bus):
+        return bus not in s["mute"] and (not s["solo"] or bus in s["solo"])
+    speaking_voices = len(speaking(s)) if active("speech") else 0
+    size = longform.estimate(
+        duration, s["format"], s["stems"], active("resonance") or active("instrument"),
+        (active("nature") and s["nature"]) or (active("noise") and s["noise"] != "off"),
+        active("frequency") and s["mode"] != "off", speaking_voices)
+    long = duration >= longform.LONG_SECONDS
+    if long:
+        # Include the specific decoded field windows and imported takes in the
+        # estimate, using the same validator and free-space budget as rendering.
+        job = compile_job(s, "Estimate-" + secrets.token_hex(8))
+        size = longform.job_estimate(job)
+    free = shutil.disk_usage(ROOT).free
+    return {"output": size["output"], "required": size["required"] if long else size["output"],
+            "free": free, "long": long,
+            "rf64": s["format"] == "wav" and duration*288000 > 4_000_000_000}
 
 
 def audition(voice, mode="masked", script=None):

@@ -164,8 +164,12 @@ def voices(score, tuning, duration, seed):
         origin += 60*scale
 
 
-def play(score, tuning, duration, seed, block):
-    """Keep one phrase of lookahead and only voices with tails still sounding."""
+def play(score, tuning, duration, seed, block, resume=0):
+    """Keep one phrase of lookahead and only voices with tails still sounding.
+
+    Blocks before resume are not yielded, but their events are still drawn, so a
+    player started late produces exactly the samples an uninterrupted one would.
+    """
     start = round(score.get("start_s", 0)*RATE)
     end = round(score.get("end_s", duration)*RATE)
     fade = min((end-start)/2, score.get("fade_s", 5)*RATE)
@@ -181,6 +185,8 @@ def play(score, tuning, duration, seed, block):
                 active.append(event)
                 event = next(events, None)
             active = [v for v in active if v.last > first-start]
+            if first < resume:
+                continue
             for v in active:
                 v.add(out, first-start)
             times = np.arange(first, first+count)
@@ -188,7 +194,8 @@ def play(score, tuning, duration, seed, block):
                 out *= ease((times-start)/fade)[:, None]
             if end < duration*RATE:
                 out *= ease((end-times)/fade)[:, None]
-        yield out*amplitude(score.get("gain_db", 0))
+        if first >= resume:
+            yield out*amplitude(score.get("gain_db", 0))
 
 
 class Room:

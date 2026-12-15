@@ -84,7 +84,7 @@ def listing():
         model = CATALOG["models"][spec["model"]]
         rows.append({"id": key, "label": spec["label"], "engine": model["engine"],
                      "installed": installed(key), "license": model["license"]})
-    rows.append({"id": "flite", "label": "Flite SLT · basic", "engine": "flite", "installed": True,
+    rows.append({"id": "flite", "label": "Flite SLT · legacy", "engine": "flite", "installed": True,
                  "license": "CMU permissive terms"})
     return rows
 

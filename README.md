@@ -15,9 +15,15 @@ Leave the server running while you work. Ctrl+C in its terminal stops it. Add `-
 1. Choose a chakra. The player loads its available factory master. Edit **Music**, **Nature**, **Frequencies** or **Affirmations**. Use **M** to mute or **S** to isolate enabled layers.
 2. Select 10, 15, 30 or 60 seconds beside **Preview**. Preview renders the opening, capped at the output duration. The player stays on the previous recording until a new file is ready. Use the waveform to seek and the menu below the recording name to choose a stem.
 3. **Save preset** creates a new local copy. Reopen it in **Presets**. A saved preset binds any approved script. Edits invalidate text approval. Unapproved drafts are excluded and will be lost on refresh.
-4. Choose 2–1,800 seconds, 24-bit WAV or FLAC and optional background stems. Select **Render audio**. Find the recording in **Library**, inspect its recipe or open its folder. Previews also stay on disk. The folder button beside the speaker opens the currently loaded render.
+4. Choose 2 seconds to 8 hours, 24-bit WAV or FLAC and optional stems. Select **Render audio**. Find the recording in **Library**, inspect its recipe or open its folder. Previews also stay on disk. The folder button beside the speaker opens the currently loaded render.
 
 The [studio guide](STUDIO.md) covers audio controls, privacy and limitations. [Desktop screenshot](renders/Build3/Studio.png) · [Presets](renders/Build3/Presets.png) · [Library](renders/Build3/Library.png)
+
+## Build 5 · Overnight production
+
+Recordings of 30 minutes or longer save checkpoints automatically. Use **Output → Pause** and wait for the saved recording to appear. Reopen the studio and select **Resume** under **Unfinished recordings**. After an interruption at the command line, repeat the same command with the same output name. Completed folders are protected.
+
+For overnight listening choose FLAC. An eight-hour stereo 24-bit WAV needs 8.29 GB for the audio alone and uses RF64, which some players cannot open. Check the free space shown in Output before starting. See [overnight operation, recovery and Linux setup for Dot](OVERNIGHT.md).
 
 ## Build 4 · Voices and affirmations
 
@@ -39,9 +45,9 @@ python3 tts/setup.py
 private/tts/venv/bin/python -I tts/worker.py --say kokoro-af_heart "A neutral test sentence." test.wav
 ```
 
-(On Windows the interpreter is `private\tts\venv\Scripts\python.exe`.) Copy `private/tts/downloads` from a machine that ran `tts/setup.py --keep-downloads` to install without a network. Copy `private/tts/cache` to reuse the exact same takes.
+(On Windows the interpreter is `private\tts\venv\Scripts\python.exe`.) Copy `private/tts/downloads` from a machine that ran `tts/setup.py --keep-downloads` to reuse the model archives. The installer also needs matching Python wheels. Copy `private/tts/cache` to reuse the exact same takes.
 
-The **full render engine is pinned to specific Windows FFmpeg binaries** (`nls/media.py`), so it does not run on Linux yet. The voice scripts are written to be portable but have only been run on Windows. A cloud machine can synthesize WAVs and hand them to this engine as approved recordings.
+The renderer checks pinned Windows binaries. On other systems it records the executable hashes and checks available filters. Linux execution remains unverified.
 
 ## Build 2 quick start
 

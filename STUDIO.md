@@ -13,6 +13,16 @@ Try **Heart Chakra → Nature**. Reduce Okanagan snowmelt by 3 dB and check Wind
 * **Output** permits one active render. Time and progress reflect the current stage. Metering and external codec runs may have no percentage. Cancellation is cooperative and an active FFmpeg step may have to finish. Keep the server open until cancellation or verification completes. Jobs retain the settings at submission. The waveform and playback controls always belong to the loaded file. The waveform shows actual decoded peaks normalized separately for each track.
 * **Library** scans completed engine folders with a job, provenance manifest, verification and master. A verified label describes the recorded QA result at creation. Use Recipe for settings and speech disclosure. Select a recording with the play button. Long files may start playing before their complete waveform has been calculated. Raw research folders and unrelated audio files are excluded.
 
+## Overnight recordings
+
+Choose **Output → Duration** or enter a whole number of seconds up to 28,800. Moving from a shorter duration to one hour or longer initially selects FLAC with optional stems off. Change either setting afterward if needed. The size of a FLAC is an estimate. Allow the full temporary space shown and keep the computer awake.
+
+At 30 minutes and above, progress combines all stages. Time remaining uses recent throughput and can change substantially at a stage boundary. **Pause** stops at a cooperative check. Wait for **Unfinished recordings** to show the job. **Resume** uses its saved settings, even after reopening Studio. A partially written stage or audio file may run again. **Discard** permanently removes that job's unfinished work. Short recordings and previews still use **Cancel**. See [recovery details](OVERNIGHT.md).
+
+Use **Nature → Advanced settings** for the seed, coloured noise and variation of short field recordings. Choose Kokoro Heart or Piper Cori for natural speech. Keep **Loop** on for repeated complete passes. Inspect timing and review the disclosure before listening.
+
+Launching Studio again on its usual port reuses the running version. If a restart is required, finish or pause any job and close that server before opening the new version. Refresh the browser after restarting.
+
 ## Speech
 
 The everyday workflow is four choices: **an approved script, a voice, a speech mode and Loop On / Off**. Everything else is under **Advanced Settings**.
@@ -31,7 +41,7 @@ python -B tts/setup.py
 | --- | --- | ---: |
 | Heart, Bella, Nicole (soft), Michael, Emma | Kokoro-82M | 300 characters |
 | Norman, Cori | Piper | 300 characters |
-| Flite SLT · basic (always available) | FFmpeg | 2,000 characters |
+| Flite SLT · legacy fallback | FFmpeg with Flite | 2,000 characters |
 | Your own recordings | one PCM WAV per line | 2,000 characters |
 
 Voices that are not installed are listed as such and cannot be chosen. Spell out numbers. Flite accepts only basic punctuation; neural voices also accept colons, semicolons, curly quotes and dashes. Listen before relying on a pronunciation. The **play button** beside the voice speaks a fixed neutral sentence, not your script. For recordings it plays your first approved take.
@@ -66,7 +76,7 @@ The readout counts lines, passes and occurrences for the full recording using th
 
 **Add a voice** (up to four voices) gives each its own collection, voice, mode, level, start, gaps, order, loop, stereo position, **M**ute and **S**olo. Where voices overlap they are turned down so the combined speech measures no louder against the background than the loudest of them alone. A voice 20 dB or more below that one is left as set. A masked voice under an audible one is covered by both the music and the other voice.
 
-Each render writes `Voice 1.wav`…, `Dry speech.wav`… (unprocessed reference), `Treated speech.wav` (whisper-style), exact transcripts and a disclosure naming every voice and mode. `Verification.json` records each occurrence. Read the disclosure before playing speech to anyone.
+Speech renders retain unprocessed dry references, exact transcripts and a disclosure naming every voice and mode. Whisper-style also retains treated audio. Long renders with stems enabled include the speech mix and, for layered speech, separate voice tracks in the output format. For long recordings, see the summary in `Verification.json` and each occurrence in `Schedule.jsonl.gz`. Short recordings keep occurrences in the verification file. Read the disclosure before playing speech to anyone.
 
 Presets saved before voices existed keep Flite (or their recordings) and masked mode. Presets saved before looping existed still play once.
 

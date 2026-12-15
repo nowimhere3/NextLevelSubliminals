@@ -93,7 +93,15 @@ def produce(job, stage):
     return qa
 
 
-def render(job):
+def render(job, long=None):
+    """Render a job. Long recordings are produced resumably; long forces either way."""
+    if job.config["schema"] == 2:
+        from . import longform
+        if long is None:
+            long = (job.config["duration_s"] >= longform.LONG_SECONDS
+                    or (longform.workspace(job.destination)/longform.STATE).is_file())
+        if long:
+            return longform.render(job)
     destination = job.destination
     parent = destination.parent
     parent.mkdir(exist_ok=True)
